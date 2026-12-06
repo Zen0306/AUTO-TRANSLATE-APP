@@ -13,22 +13,22 @@ import android.text.TextPaint
 import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
+import androidx.core.content.res.ResourcesCompat
+import com.mangalens.autotranslate.R
 import com.mangalens.autotranslate.model.TranslatedOverlayItem
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Full-screen pass-through canvas that draws translated manga speech bubbles cleanly
- * over the original text. Supports:
- * - Adaptive comic speech-bubble cover mode
- * - Transparent outlined-text mode (no box, crisp text stroke over artwork)
- * - Binary-search StaticLayout text auto-fitting for phones and tablets
- * - Optional Inspect Mode so tapping a bubble reveals & copies the original text
+ * Full-screen pass-through canvas that draws translated manga speech bubbles directly over
+ * the original text with exact getLocationOnScreen() coordinate alignment and a friendly
+ * hand-lettered comic font (Balsamiq Sans Bold).
  */
 class TranslationOverlayView(context: Context) : View(context) {
 
     private var items: List<TranslatedOverlayItem> = emptyList()
     private var renderedEntries: List<Pair<RectF, TranslatedOverlayItem>> = emptyList()
+    private val windowOrigin = IntArray(2)
     private var fontScale: Float = 1.0f
     private var outlinedMode: Boolean = false
     private var bubblesVisible: Boolean = true
@@ -53,7 +53,8 @@ class TranslationOverlayView(context: Context) : View(context) {
         color = Color.rgb(91, 76, 245)
     }
 
-    private val comicTypeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+    private val comicTypeface: Typeface =
+        ResourcesCompat.getFont(context, R.font.manga_comic) ?: Typeface.DEFAULT_BOLD
 
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = comicTypeface
@@ -69,9 +70,9 @@ class TranslationOverlayView(context: Context) : View(context) {
         color = Color.argb(235, 14, 14, 18)
     }
 
-    private val cornerRadius = dpToPx(11f)
-    private val bubblePaddingH = dpToPx(7f)
-    private val bubblePaddingV = dpToPx(5f)
+    private val cornerRadius = dpToPx(13f)
+    private val bubblePaddingH = dpToPx(6f)
+    private val bubblePaddingV = dpToPx(4f)
 
     fun updateTranslations(
         newItems: List<TranslatedOverlayItem>,
@@ -137,14 +138,15 @@ class TranslationOverlayView(context: Context) : View(context) {
         if (!bubblesVisible || renderedEntries.isEmpty() || width <= 0 || height <= 0) {
             return emptyList()
         }
-        val w = width.toFloat()
-        val h = height.toFloat()
+        getLocationOnScreen(windowOrigin)
+        val totalW = (width + windowOrigin[0]).toFloat().coerceAtLeast(1f)
+        val totalH = (height + windowOrigin[1]).toFloat().coerceAtLeast(1f)
         return renderedEntries.map { (r, _) ->
             RectF(
-                (r.left / w).coerceIn(0f, 1f),
-                (r.top / h).coerceIn(0f, 1f),
-                (r.right / w).coerceIn(0f, 1f),
-                (r.bottom / h).coerceIn(0f, 1f)
+                ((r.left + windowOrigin[0]) / totalW).coerceIn(0f, 1f),
+                ((r.top + windowOrigin[1]) / totalH).coerceIn(0f, 1f),
+                ((r.right + windowOrigin[0]) / totalW).coerceIn(0f, 1f),
+                ((r.bottom + windowOrigin[1]) / totalH).coerceIn(0f, 1f)
             )
         }
     }
@@ -168,11 +170,17 @@ class TranslationOverlayView(context: Context) : View(context) {
         super.onDraw(canvas)
         if (!bubblesVisible || items.isEmpty() || width <= 0 || height <= 0) return
 
+        // Convert physical MediaProjection screen coordinates into this View's exact local canvas space
+        // (eliminates status-bar / camera-cutout / OEM overlay Y-offset drift!)
+        getLocationOnScreen(windowOrigin)
+        val offsetX = windowOrigin[0].toFloat()
+        val offsetY = windowOrigin[1].toFloat()
+
         val entries = ArrayList<Pair<RectF, TranslatedOverlayItem>>(items.size)
-        val margin = dpToPx(6f)
+        val margin = dpToPx(4f)
 
         for (item in items) {
-            val bubbleRect = computeAdaptedBubbleRect(item, margin)
+            val bubbleRect = computeAdaptedBubbleRect(item, offsetX, offsetY, margin)
             entries.add(bubbleRect to item)
 
             if (!outlinedMode) {
@@ -180,7 +188,7 @@ class TranslationOverlayView(context: Context) : View(context) {
                 borderPaint.color = if (item.isDarkBubble) {
                     Color.argb(105, 255, 255, 255)
                 } else {
-                    Color.argb(65, 0, 0, 0)
+                    Color.argb(55, 0, 0, 0)
                 }
                 canvas.drawRoundRect(bubbleRect, cornerRadius, cornerRadius, bgPaint)
                 canvas.drawRoundRect(bubbleRect, cornerRadius, cornerRadius, borderPaint)
@@ -222,29 +230,35 @@ class TranslationOverlayView(context: Context) : View(context) {
         renderedEntries = entries
     }
 
-    private fun computeAdaptedBubbleRect(item: TranslatedOverlayItem, screenMargin: Float): RectF {
+    private fun computeAdaptedBubbleRect(
+        item: TranslatedOverlayItem,
+        viewOffsetX: Float,
+        viewOffsetY: Float,
+        screenMargin: Float
+    ): RectF {
         val raw = item.bounds
-        val pad = dpToPx(4f)
-        var left = raw.left - pad
-        var top = raw.top - pad
-        var right = raw.right + pad
-        var bottom = raw.bottom + pad
+        val pad = dpToPx(3f)
+        var left = raw.left - viewOffsetX - pad
+        var top = raw.top - viewOffsetY - pad
+        var right = raw.right - viewOffsetX + pad
+        var bottom = raw.bottom - viewOffsetY + pad
 
-        val minReadableWidth = dpToPx(if (isTablet) 110f else 84f)
+        val minReadableWidth = dpToPx(if (isTablet) 96f else 72f)
         val currentW = right - left
         val currentH = bottom - top
 
+        // Gently widen ultra-narrow vertical bubbles while keeping them tightly centered on the original text
         if (currentW < minReadableWidth && item.translatedText.length > 4) {
             val targetW = min(
-                width * 0.42f,
-                max(minReadableWidth, min(currentH * 0.85f, currentW * 1.9f))
+                width * 0.34f,
+                max(minReadableWidth, min(currentH * 0.75f, currentW * 1.45f))
             )
             val extra = (targetW - currentW) / 2f
             left -= extra
             right += extra
         }
 
-        val minReadableHeight = dpToPx(if (isTablet) 36f else 28f)
+        val minReadableHeight = dpToPx(if (isTablet) 32f else 24f)
         if ((bottom - top) < minReadableHeight) {
             val extra = (minReadableHeight - (bottom - top)) / 2f
             top -= extra

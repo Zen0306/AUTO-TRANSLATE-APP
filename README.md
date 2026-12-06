@@ -1,8 +1,13 @@
-# MangaLens Auto-Translate (Android) — v1.2.0
+# MangaLens Auto-Translate (Android) — v1.3.0
 
 A lightweight, fast, and accurate **Android screen auto-translation app** purpose-built for reading **manga, manhwa, and manhua** on **phones and tablets**.
 
-## What's New in v1.2.0
+## What's New in v1.3.0
+- **2× Sharper Small-Text Manga OCR**: Added 2-tile overlapping high-resolution scanning in `OcrEngine` so ML Kit's internal detector sees ~2× higher pixel density on small Japanese/Korean manga text and double-page tablet spreads.
+- **Pixel-Perfect Bubble Alignment**: Fixed status-bar / camera-cutout / OEM overlay drift using `getLocationOnScreen()` coordinate normalization, plus strict anti-drift cluster bounding & font-size compatibility checks so bubbles stay tightly anchored directly over the original speech bubble.
+- **Hand-Lettered Comic Font**: Replaced the corporate sans-serif with bundled **Balsamiq Sans Bold** (`res/font/manga_comic.ttf`, SIL OFL) for a natural manga-lettering look.
+
+## Earlier in v1.2.0
 - **Fixed Auto-Translate Triggering Automatically**: Replaced polling with an event-driven `ImageReader.OnImageAvailableListener` + retained frame snapshot, fixing the bug where static pages returned `null` after scroll/page-turn settle. Now auto-translates reliably on every page turn, scroll, pan, and zoom without touching the pill!
 - **Razor-Sharp Small Japanese Kanji**: Fixed capture resolution scaling (`1152px` shortest edge / `2400px` longest edge) so 1080p phones capture at full crisp width instead of blurry downscaled images.
 - **Much Better Japanese Vertical Writing (`tategaki`)**: Fixed right-to-left column clustering (eliminating bucket-boundary word scrambling), short 1–2 char vertical columns, and right-side-only furigana stripping.

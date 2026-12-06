@@ -56,6 +56,13 @@ object MangaBubbleMerger {
 
         val n = cleaned.size
         val parent = IntArray(n) { it }
+        val clusterLeft = IntArray(n) { cleaned[it].left }
+        val clusterTop = IntArray(n) { cleaned[it].top }
+        val clusterRight = IntArray(n) { cleaned[it].right }
+        val clusterBottom = IntArray(n) { cleaned[it].bottom }
+
+        val maxClusterWidth = (imageWidth * (if (isDoublePageSpread) 0.28f else 0.40f)).toInt()
+        val maxClusterHeight = (imageHeight * 0.34f).toInt()
 
         fun find(x: Int): Int {
             var cur = x
@@ -66,16 +73,27 @@ object MangaBubbleMerger {
             return cur
         }
 
-        fun union(a: Int, b: Int) {
+        fun tryUnion(a: Int, b: Int) {
             val ra = find(a)
             val rb = find(b)
-            if (ra != rb) parent[ra] = rb
+            if (ra == rb) return
+            val newL = min(clusterLeft[ra], clusterLeft[rb])
+            val newT = min(clusterTop[ra], clusterTop[rb])
+            val newR = max(clusterRight[ra], clusterRight[rb])
+            val newB = max(clusterBottom[ra], clusterBottom[rb])
+            // Strictly prevent transitive chaining from forming oversized drifted boxes
+            if ((newR - newL) > maxClusterWidth || (newB - newT) > maxClusterHeight) return
+            parent[ra] = rb
+            clusterLeft[rb] = newL
+            clusterTop[rb] = newT
+            clusterRight[rb] = newR
+            clusterBottom[rb] = newB
         }
 
         for (i in 0 until n) {
             for (j in i + 1 until n) {
-                if (shouldMerge(cleaned[i], cleaned[j], preset, imageWidth, imageHeight, isDoublePageSpread, spineX)) {
-                    union(i, j)
+                if (shouldMerge(cleaned[i], cleaned[j], preset, isDoublePageSpread, spineX)) {
+                    tryUnion(i, j)
                 }
             }
         }
@@ -94,7 +112,6 @@ object MangaBubbleMerger {
         return merged.sortedWith(
             when {
                 isDoublePageSpread -> {
-                    // Tablet landscape two-page spread: finish right page completely before left page
                     compareByDescending<MergedBubble> { ((it.left + it.right) / 2) >= spineX }
                         .thenBy { it.top / max(1, imageHeight / 6) }
                         .thenByDescending { it.right }
@@ -152,12 +169,9 @@ object MangaBubbleMerger {
 
     private fun isValidTextElement(el: OcrTextElement, imageHeight: Int): Boolean {
         if (el.text.isEmpty()) return false
-        if (el.width < 6 || el.height < 6) return false
-        // Exclude system status bar (top 3.2%) and gesture/nav bar (bottom 3.2%)
+        if (el.width < 5 || el.height < 5) return false
         if (el.bottom <= imageHeight * 0.032f || el.top >= imageHeight * 0.968f) return false
-        // Skip pure punctuation / stray symbols of length 1-2
         if (el.text.length <= 2 && NOISE_ONLY_REGEX.matches(el.text)) return false
-        // Skip tiny page numbers sitting in the very top/bottom 5% margins
         val inEdgeMargin = el.top < imageHeight * 0.05f || el.bottom > imageHeight * 0.95f
         if (inEdgeMargin && PURE_NUMBER_REGEX.matches(el.text)) return false
         return true
@@ -167,12 +181,9 @@ object MangaBubbleMerger {
         a: OcrTextElement,
         b: OcrTextElement,
         preset: ReadingPreset,
-        imageWidth: Int,
-        imageHeight: Int,
         isDoublePageSpread: Boolean,
         spineX: Int
     ): Boolean {
-        // Never merge bubbles across the center spine of a tablet double-page spread
         if (isDoublePageSpread) {
             val aOnRight = a.centerX >= spineX
             val bOnRight = b.centerX >= spineX
@@ -182,39 +193,37 @@ object MangaBubbleMerger {
         val hGap = horizontalGap(a, b)
         val vGap = verticalGap(a, b)
 
-        val maxClusterWidth = (imageWidth * (if (isDoublePageSpread) 0.34f else 0.58f)).toInt()
-        val maxClusterHeight = (imageHeight * 0.45f).toInt()
-        val combinedWidth = max(a.right, b.right) - min(a.left, b.left)
-        val combinedHeight = max(a.bottom, b.bottom) - min(a.top, b.top)
-        if (combinedWidth > maxClusterWidth || combinedHeight > maxClusterHeight) {
-            return false
-        }
-
         val clearlyHorizontal = (a.width > a.height * 1.6f) && (b.width > b.height * 1.6f)
         val verticalMode = (a.isVertical && b.isVertical) ||
             (preset.verticalTextPriority && !clearlyHorizontal)
 
         return if (verticalMode) {
-            val avgColWidth = (min(a.width, b.width) + max(a.width, b.width)) / 2f
+            // Prevent big titles/SFX from merging into small dialogue bubbles
+            val sizeRatio = max(a.width, b.width).toFloat() / min(a.width, b.width).coerceAtLeast(1)
+            if (sizeRatio > 2.2f) return false
+
+            val avgColWidth = (a.width + b.width) / 2f
             val yOverlap = overlapLength(a.top, a.bottom, b.top, b.bottom)
             val minHeight = min(a.height, b.height).toFloat()
-            val hasVerticalOverlap = yOverlap > 0 || vGap <= avgColWidth * 0.65f
-            val closeHorizontally = hGap <= max(avgColWidth * 1.45f, 20f)
+            val closeHorizontally = hGap <= max(avgColWidth * 1.18f, 14f)
+            val alignedVertically = yOverlap >= minHeight * 0.25f
 
             val xOverlap = overlapLength(a.left, a.right, b.left, b.right)
-            val sameColumnStacked = xOverlap >= min(a.width, b.width) * 0.4f && vGap <= max(avgColWidth * 1.4f, 18f)
+            val sameColumnStacked = xOverlap >= min(a.width, b.width) * 0.45f && vGap <= max(avgColWidth * 1.15f, 14f)
 
-            (hasVerticalOverlap && closeHorizontally && (yOverlap >= minHeight * 0.15f || vGap <= avgColWidth * 0.5f)) ||
-                sameColumnStacked
+            (closeHorizontally && alignedVertically) || sameColumnStacked
         } else {
+            val sizeRatio = max(a.height, b.height).toFloat() / min(a.height, b.height).coerceAtLeast(1)
+            if (sizeRatio > 2.2f) return false
+
             val avgLineHeight = (a.height + b.height) / 2f
             val xOverlap = overlapLength(a.left, a.right, b.left, b.right)
             val minWidth = min(a.width, b.width).toFloat()
-            val closeVertically = vGap <= max(avgLineHeight * 1.15f, 14f)
-            val alignedHorizontally = xOverlap >= minWidth * 0.25f || abs(a.centerX - b.centerX) <= max(a.width, b.width) * 0.5f
+            val closeVertically = vGap <= max(avgLineHeight * 0.95f, 12f)
+            val alignedHorizontally = xOverlap >= minWidth * 0.3f || abs(a.centerX - b.centerX) <= max(a.width, b.width) * 0.45f
 
             val yOverlap = overlapLength(a.top, a.bottom, b.top, b.bottom)
-            val sameLineAdjacent = yOverlap >= min(a.height, b.height) * 0.45f && hGap <= max(avgLineHeight * 1.4f, 16f)
+            val sameLineAdjacent = yOverlap >= min(a.height, b.height) * 0.5f && hGap <= max(avgLineHeight * 1.15f, 14f)
 
             (closeVertically && alignedHorizontally) || sameLineAdjacent
         }
