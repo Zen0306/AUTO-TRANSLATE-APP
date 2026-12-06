@@ -254,7 +254,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateEngineFieldsVisibility(engine: TranslationEngineType) {
         binding.textEngineSummary.text = engine.summary
-        val needsApi = engine != TranslationEngineType.ON_DEVICE_MLKIT
+        val needsApi = engine != TranslationEngineType.ON_DEVICE_MLKIT &&
+            engine != TranslationEngineType.FREE_ONLINE_GOOGLE
         binding.layoutApiSettings.visibility = if (needsApi) View.VISIBLE else View.GONE
         binding.layoutBaseUrl.visibility =
             if (engine == TranslationEngineType.OPENAI_COMPATIBLE || engine == TranslationEngineType.DEEPL_API) {

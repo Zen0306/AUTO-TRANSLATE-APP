@@ -110,8 +110,8 @@ object MangaBubbleMerger {
     }
 
     /**
-     * Removes narrow vertical kana-only columns sitting immediately adjacent to a wider
-     * vertical kanji column with overlapping Y span (classic Japanese manga furigana).
+     * Removes narrow vertical kana-only columns sitting immediately to the RIGHT of a wider
+     * vertical kanji column with overlapping Y span (Japanese manga furigana).
      */
     private fun stripFurigana(elements: List<OcrTextElement>): List<OcrTextElement> {
         if (elements.size < 2) return elements
@@ -124,13 +124,14 @@ object MangaBubbleMerger {
                 val main = elements[otherIdx]
                 if (!main.isVertical) return@any false
 
-                val significantlyNarrower = candidate.width <= main.width * 0.52f
+                val significantlyNarrower = candidate.width <= main.width * 0.45f
+                val isToTheRightOfMain = candidate.left >= main.right - main.width * 0.25f
                 val hGap = horizontalGap(candidate, main)
-                val closeHorizontally = hGap <= max(main.width * 0.65f, 12f)
+                val closeHorizontally = hGap <= max(main.width * 0.55f, 10f)
                 val yOverlap = overlapLength(candidate.top, candidate.bottom, main.top, main.bottom)
                 val overlapsVertically = yOverlap >= candidate.height * 0.55f
 
-                significantlyNarrower && closeHorizontally && overlapsVertically
+                significantlyNarrower && isToTheRightOfMain && closeHorizontally && overlapsVertically
             }
             !isRubyOfNeighbor
         }
@@ -142,10 +143,7 @@ object MangaBubbleMerger {
         if (REPEATED_CHAR_SFX_REGEX.matches(t) || REPEATED_PAIR_SFX_REGEX.matches(t)) {
             return true
         }
-        // Short standalone katakana sound effects (e.g. ドン, バン, ゴゴゴ) in Japanese manga
         if (sourceLanguage == SourceLanguage.JAPANESE && KATAKANA_SFX_REGEX.matches(t) && t.length <= 5) {
-            // Keep common short katakana words with long vowel or standard loanwords only if small;
-            // large stylized SFX have big character bounding boxes
             val approxCharSize = max(bubble.width, bubble.height).toFloat() / max(1, t.length)
             if (approxCharSize >= 48f) return true
         }
@@ -192,20 +190,21 @@ object MangaBubbleMerger {
             return false
         }
 
-        val bothVertical = a.isVertical && b.isVertical
-        val verticalMode = bothVertical || (preset.verticalTextPriority && (a.isVertical || b.isVertical))
+        val clearlyHorizontal = (a.width > a.height * 1.6f) && (b.width > b.height * 1.6f)
+        val verticalMode = (a.isVertical && b.isVertical) ||
+            (preset.verticalTextPriority && !clearlyHorizontal)
 
         return if (verticalMode) {
             val avgColWidth = (min(a.width, b.width) + max(a.width, b.width)) / 2f
             val yOverlap = overlapLength(a.top, a.bottom, b.top, b.bottom)
             val minHeight = min(a.height, b.height).toFloat()
-            val hasVerticalOverlap = yOverlap > 0 || vGap <= avgColWidth * 0.6f
-            val closeHorizontally = hGap <= max(avgColWidth * 1.45f, 18f)
+            val hasVerticalOverlap = yOverlap > 0 || vGap <= avgColWidth * 0.65f
+            val closeHorizontally = hGap <= max(avgColWidth * 1.45f, 20f)
 
             val xOverlap = overlapLength(a.left, a.right, b.left, b.right)
-            val sameColumnStacked = xOverlap >= min(a.width, b.width) * 0.45f && vGap <= max(avgColWidth * 1.3f, 16f)
+            val sameColumnStacked = xOverlap >= min(a.width, b.width) * 0.4f && vGap <= max(avgColWidth * 1.4f, 18f)
 
-            (hasVerticalOverlap && closeHorizontally && (yOverlap >= minHeight * 0.2f || vGap <= avgColWidth * 0.5f)) ||
+            (hasVerticalOverlap && closeHorizontally && (yOverlap >= minHeight * 0.15f || vGap <= avgColWidth * 0.5f)) ||
                 sameColumnStacked
         } else {
             val avgLineHeight = (a.height + b.height) / 2f
@@ -228,34 +227,71 @@ object MangaBubbleMerger {
     ): MergedBubble? {
         if (group.isEmpty()) return null
 
-        val verticalVotes = group.count { it.isVertical }
-        val isVerticalBubble = verticalVotes * 2 >= group.size && (preset.verticalTextPriority || verticalVotes > 0)
-
-        val ordered = if (isVerticalBubble) {
-            val avgColWidth = group.map { it.width }.average().toFloat().coerceAtLeast(10f)
-            group.sortedWith(
-                compareByDescending<OcrTextElement> { (it.centerX / (avgColWidth * 0.85f)).toInt() }
-                    .thenBy { it.top }
-            )
-        } else {
-            val avgLineHeight = group.map { it.height }.average().toFloat().coerceAtLeast(10f)
-            group.sortedWith(
-                compareBy<OcrTextElement> { (it.centerY / (avgLineHeight * 0.85f)).toInt() }
-                    .thenBy { it.left }
-            )
-        }
-
-        val separator = if (joinWithSpace) " " else ""
-        val mergedText = ordered.joinToString(separator) { it.text }
-            .replace(Regex("\\s+"), " ")
-            .trim()
-
-        if (mergedText.isEmpty()) return null
-
         val left = group.minOf { it.left }
         val top = group.minOf { it.top }
         val right = group.maxOf { it.right }
         val bottom = group.maxOf { it.bottom }
+
+        val clearlyHorizontalCount = group.count { it.width > it.height * 1.6f }
+        val verticalVotes = group.count { it.isVertical }
+        val isVerticalBubble = when {
+            preset.verticalTextPriority -> clearlyHorizontalCount * 2 < group.size
+            else -> verticalVotes * 2 >= group.size && verticalVotes > 0
+        }
+
+        val ordered = if (isVerticalBubble) {
+            // Greedy column clustering avoids bucket-boundary bugs:
+            // group elements into vertical columns, sort columns right-to-left, and top-to-bottom inside each column.
+            val avgColWidth = group.map { it.width }.average().toFloat().coerceAtLeast(10f)
+            val colTolerance = max(avgColWidth * 0.58f, 12f)
+            val byRight = group.sortedByDescending { it.centerX }
+            val columns = mutableListOf<MutableList<OcrTextElement>>()
+
+            for (el in byRight) {
+                val targetCol = columns.firstOrNull { col ->
+                    val colAvgX = col.map { it.centerX }.average().toFloat()
+                    abs(el.centerX - colAvgX) <= colTolerance
+                }
+                if (targetCol != null) {
+                    targetCol.add(el)
+                } else {
+                    columns.add(mutableListOf(el))
+                }
+            }
+
+            columns
+                .sortedByDescending { col -> col.map { it.centerX }.average() }
+                .flatMap { col -> col.sortedBy { it.top } }
+        } else {
+            val avgLineHeight = group.map { it.height }.average().toFloat().coerceAtLeast(10f)
+            val rowTolerance = max(avgLineHeight * 0.58f, 10f)
+            val byTop = group.sortedBy { it.centerY }
+            val rows = mutableListOf<MutableList<OcrTextElement>>()
+
+            for (el in byTop) {
+                val targetRow = rows.firstOrNull { row ->
+                    val rowAvgY = row.map { it.centerY }.average().toFloat()
+                    abs(el.centerY - rowAvgY) <= rowTolerance
+                }
+                if (targetRow != null) {
+                    targetRow.add(el)
+                } else {
+                    rows.add(mutableListOf(el))
+                }
+            }
+
+            rows
+                .sortedBy { row -> row.map { it.centerY }.average() }
+                .flatMap { row -> row.sortedBy { it.left } }
+        }
+
+        val separator = if (joinWithSpace) " " else ""
+        val mergedText = ordered.joinToString(separator) { it.text }
+            .replace('　', ' ')
+            .replace(Regex("\\s+"), if (joinWithSpace) " " else "")
+            .trim()
+
+        if (mergedText.isEmpty()) return null
 
         return MergedBubble(
             text = mergedText,

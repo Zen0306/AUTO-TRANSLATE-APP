@@ -81,10 +81,15 @@ enum class TranslationEngineType(
     val displayName: String,
     val summary: String
 ) {
+    FREE_ONLINE_GOOGLE(
+        id = "google_free",
+        displayName = "Fast Online (Free, Best Default)",
+        summary = "Accurate & natural manga translation, free with no API key (auto offline fallback)"
+    ),
     ON_DEVICE_MLKIT(
         id = "mlkit",
-        displayName = "On-Device (Fast & Offline)",
-        summary = "Instant ~30ms offline translation, zero API keys, lowest battery"
+        displayName = "On-Device Offline (ML Kit)",
+        summary = "Works 100% offline with ~30 MB pack (faster, simpler translations)"
     ),
     GEMINI_API(
         id = "gemini",
@@ -104,7 +109,7 @@ enum class TranslationEngineType(
 
     companion object {
         fun fromId(id: String?): TranslationEngineType =
-            entries.firstOrNull { it.id == id } ?: ON_DEVICE_MLKIT
+            entries.firstOrNull { it.id == id } ?: FREE_ONLINE_GOOGLE
     }
 }
 
@@ -112,10 +117,10 @@ data class AppSettings(
     val sourceLanguage: SourceLanguage = SourceLanguage.JAPANESE,
     val targetLanguage: TargetLanguage = TargetLanguage.ENGLISH,
     val readingPreset: ReadingPreset = ReadingPreset.MANGA_CLASSIC,
-    val engineType: TranslationEngineType = TranslationEngineType.ON_DEVICE_MLKIT,
+    val engineType: TranslationEngineType = TranslationEngineType.FREE_ONLINE_GOOGLE,
     val autoTranslateEnabled: Boolean = true,
     val scanIntervalMs: Long = 350L,
-    val settleDelayMs: Long = 140L,
+    val settleDelayMs: Long = 260L,
     val adaptiveBubbleColors: Boolean = true,
     val filterFurigana: Boolean = true,
     val filterSfx: Boolean = true,

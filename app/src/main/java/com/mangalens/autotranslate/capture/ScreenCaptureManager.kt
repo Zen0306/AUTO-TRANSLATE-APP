@@ -15,18 +15,22 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Memory-efficient MediaProjection screen capture manager.
- * - Supports zero-allocation luminance probing directly from ImageReader ByteBuffers
- * - Reuses a pre-allocated Bitmap pool to eliminate GC pauses during webtoon scrolling
- * - Caps capture longest edge at 1080px for ~35% faster OCR with full manga readability
+ * Event-driven, high-clarity MediaProjection screen capture manager:
+ * - Retains the latest composited frame via OnImageAvailableListener so static manga pages
+ *   NEVER return null when OCR runs after scrolling/page-turning stops.
+ * - Preserves full crisp 1080px+ width (capped at 1080px shortest edge / 2400px longest edge)
+ *   so small Japanese kanji & vertical manga text stay razor-sharp for ML Kit OCR.
  */
 class ScreenCaptureManager(
     private val context: Context,
     private val mediaProjection: MediaProjection,
+    private val onFrameAvailable: (frameSeq: Long) -> Unit,
     private val onProjectionStopped: () -> Unit
 ) {
 
@@ -40,14 +44,15 @@ class ScreenCaptureManager(
 
     private val handlerThread = HandlerThread("MangaLensCapture").apply { start() }
     private val handler = Handler(handlerThread.looper)
+    private val frameLock = Any()
+    private val frameSeqCounter = AtomicLong(0L)
 
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
 
-    // Reusable Bitmap pool to avoid allocating ~4MB per OCR scan
     private var reusablePaddedBitmap: Bitmap? = null
-    private var reusableOutputBitmap: Bitmap? = null
-    private var reusableCanvas: Canvas? = null
+    private var retainedBitmap: Bitmap? = null
+    private var retainedCanvas: Canvas? = null
 
     var screenWidth: Int = 0
         private set
@@ -71,40 +76,43 @@ class ScreenCaptureManager(
         setupVirtualDisplay()
     }
 
-    @Synchronized
     fun reconfigureIfDisplayChanged(): Boolean {
         val (w, h, dpi) = queryDisplayMetrics()
         if (w == screenWidth && h == screenHeight && dpi == densityDpi) {
             return false
         }
-        releaseDisplayResources()
-        setupVirtualDisplay()
+        synchronized(frameLock) {
+            releaseDisplayResources()
+            setupVirtualDisplay()
+        }
         return true
     }
 
-    @Synchronized
     private fun setupVirtualDisplay() {
         val (w, h, dpi) = queryDisplayMetrics()
         screenWidth = w
         screenHeight = h
         densityDpi = dpi
 
-        // 1080px longest edge gives optimal speed/accuracy ratio for manga OCR on phones & 4K tablets
+        // Keep full crisp resolution on 1080p phones (never shrink to blurry 486px width!)
+        // Only downscale 2K/4K screens so small Japanese kanji remain razor-sharp for OCR.
+        val shortest = min(w, h)
         val longest = max(w, h)
-        val downscale = if (longest > MAX_CAPTURE_DIMENSION) {
-            MAX_CAPTURE_DIMENSION.toFloat() / longest
-        } else {
-            1f
-        }
-        captureWidth = (w * downscale).roundToInt().coerceAtLeast(320)
-        captureHeight = (h * downscale).roundToInt().coerceAtLeast(320)
+        val scaleByShort = if (shortest > MAX_SHORT_EDGE) MAX_SHORT_EDGE.toFloat() / shortest else 1f
+        val scaleByLong = if (longest > MAX_LONG_EDGE) MAX_LONG_EDGE.toFloat() / longest else 1f
+        val downscale = min(scaleByShort, scaleByLong)
 
-        imageReader = ImageReader.newInstance(
+        captureWidth = (w * downscale).roundToInt().coerceAtLeast(480)
+        captureHeight = (h * downscale).roundToInt().coerceAtLeast(480)
+
+        val reader = ImageReader.newInstance(
             captureWidth,
             captureHeight,
             PixelFormat.RGBA_8888,
             2
         )
+        reader.setOnImageAvailableListener({ r -> handleNewImage(r) }, handler)
+        imageReader = reader
 
         virtualDisplay = mediaProjection.createVirtualDisplay(
             "MangaLensDisplay",
@@ -112,59 +120,21 @@ class ScreenCaptureManager(
             captureHeight,
             dpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader!!.surface,
+            reader.surface,
             null,
             handler
         )
     }
 
-    /**
-     * Zero-allocation frame probe: samples a 16x24 luminance signature directly from the
-     * ImageReader RGBA buffer without creating any Bitmap.
-     */
-    @Synchronized
-    fun probeLatestFrameSignature(
-        detector: FrameChangeDetector,
-        excludedNormalizedRects: List<RectF> = emptyList()
-    ): FrameChangeDetector.FrameSignature? {
-        val reader = imageReader ?: return null
+    private fun handleNewImage(reader: ImageReader) {
         val image = try {
             reader.acquireLatestImage()
         } catch (_: Exception) {
             null
-        } ?: return null
+        } ?: return
 
-        return try {
-            val plane = image.planes[0]
-            detector.computeSignatureFromRgbaBuffer(
-                buffer = plane.buffer,
-                width = captureWidth,
-                height = captureHeight,
-                pixelStride = plane.pixelStride,
-                rowStride = plane.rowStride,
-                excludedNormalizedRects = excludedNormalizedRects
-            )
-        } catch (_: Exception) {
-            null
-        } finally {
-            image.close()
-        }
-    }
-
-    /**
-     * Grabs the latest composited frame into the reusable Bitmap buffer.
-     * Caller should NOT recycle the returned Bitmap (owned by this manager's pool).
-     */
-    @Synchronized
-    fun acquireLatestFrame(): CapturedFrame? {
-        val reader = imageReader ?: return null
-        val image = try {
-            reader.acquireLatestImage()
-        } catch (_: Exception) {
-            null
-        } ?: return null
-
-        return try {
+        var updatedSeq = -1L
+        try {
             val plane = image.planes[0]
             val buffer = plane.buffer
             buffer.rewind()
@@ -173,34 +143,64 @@ class ScreenCaptureManager(
             val rowPadding = rowStride - pixelStride * captureWidth
             val paddedWidth = captureWidth + rowPadding / pixelStride
 
-            val padded = ensureReusablePaddedBitmap(paddedWidth, captureHeight)
-            padded.copyPixelsFromBuffer(buffer)
+            synchronized(frameLock) {
+                val padded = ensureReusablePaddedBitmap(paddedWidth, captureHeight)
+                padded.copyPixelsFromBuffer(buffer)
 
-            val finalBitmap = if (paddedWidth != captureWidth) {
-                val out = ensureReusableOutputBitmap(captureWidth, captureHeight)
-                val canvas = reusableCanvas!!
-                canvas.drawBitmap(
-                    padded,
-                    Rect(0, 0, captureWidth, captureHeight),
-                    Rect(0, 0, captureWidth, captureHeight),
-                    null
-                )
-                out
-            } else {
-                padded
+                val out = ensureRetainedBitmap(captureWidth, captureHeight)
+                if (paddedWidth != captureWidth) {
+                    retainedCanvas!!.drawBitmap(
+                        padded,
+                        Rect(0, 0, captureWidth, captureHeight),
+                        Rect(0, 0, captureWidth, captureHeight),
+                        null
+                    )
+                } else {
+                    retainedCanvas!!.drawBitmap(padded, 0f, 0f, null)
+                }
+                updatedSeq = frameSeqCounter.incrementAndGet()
             }
+        } catch (_: Exception) {
+        } finally {
+            image.close()
+        }
 
-            CapturedFrame(
-                bitmap = finalBitmap,
+        if (updatedSeq > 0L) {
+            onFrameAvailable(updatedSeq)
+        }
+    }
+
+    /**
+     * Computes the 16x24 luminance signature from the latest retained frame WITHOUT consuming it.
+     */
+    fun getLatestFrameSignature(
+        detector: FrameChangeDetector,
+        excludedNormalizedRects: List<RectF> = emptyList()
+    ): FrameChangeDetector.FrameSignature? {
+        synchronized(frameLock) {
+            val bmp = retainedBitmap ?: return null
+            if (bmp.isRecycled) return null
+            return detector.computeSignature(bmp, excludedNormalizedRects)
+        }
+    }
+
+    /**
+     * Returns a safe immutable copy of the latest retained frame for OCR.
+     * Caller should recycle the returned bitmap when finished.
+     * NEVER returns null once the first frame has arrived, even on a static manga page.
+     */
+    fun acquireLatestFrameSnapshot(): CapturedFrame? {
+        synchronized(frameLock) {
+            val bmp = retainedBitmap ?: return null
+            if (bmp.isRecycled) return null
+            val copy = bmp.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+            return CapturedFrame(
+                bitmap = copy,
                 screenWidth = screenWidth,
                 screenHeight = screenHeight,
                 scaleToScreenX = screenWidth.toFloat() / captureWidth.toFloat(),
                 scaleToScreenY = screenHeight.toFloat() / captureHeight.toFloat()
             )
-        } catch (_: Exception) {
-            null
-        } finally {
-            image.close()
         }
     }
 
@@ -215,20 +215,23 @@ class ScreenCaptureManager(
         }
     }
 
-    private fun ensureReusableOutputBitmap(w: Int, h: Int): Bitmap {
-        val existing = reusableOutputBitmap
+    private fun ensureRetainedBitmap(w: Int, h: Int): Bitmap {
+        val existing = retainedBitmap
         if (existing != null && !existing.isRecycled && existing.width == w && existing.height == h) {
             return existing
         }
         existing?.recycle()
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
-            reusableOutputBitmap = it
-            reusableCanvas = Canvas(it)
+            retainedBitmap = it
+            retainedCanvas = Canvas(it)
         }
     }
 
-    @Synchronized
     private fun releaseDisplayResources() {
+        try {
+            imageReader?.setOnImageAvailableListener(null, null)
+        } catch (_: Exception) {
+        }
         try {
             virtualDisplay?.release()
         } catch (_: Exception) {
@@ -243,14 +246,15 @@ class ScreenCaptureManager(
 
         reusablePaddedBitmap?.recycle()
         reusablePaddedBitmap = null
-        reusableOutputBitmap?.recycle()
-        reusableOutputBitmap = null
-        reusableCanvas = null
+        retainedBitmap?.recycle()
+        retainedBitmap = null
+        retainedCanvas = null
     }
 
-    @Synchronized
     fun stop() {
-        releaseDisplayResources()
+        synchronized(frameLock) {
+            releaseDisplayResources()
+        }
         try {
             mediaProjection.unregisterCallback(projectionCallback)
             mediaProjection.stop()
@@ -274,6 +278,7 @@ class ScreenCaptureManager(
     }
 
     companion object {
-        private const val MAX_CAPTURE_DIMENSION = 1080
+        private const val MAX_SHORT_EDGE = 1152
+        private const val MAX_LONG_EDGE = 2400
     }
 }

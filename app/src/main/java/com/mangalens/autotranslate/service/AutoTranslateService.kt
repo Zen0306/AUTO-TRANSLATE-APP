@@ -33,31 +33,27 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * Ultra-fast foreground MediaProjection service:
- * - Instant touch-outside wakeup so panning, pinch-to-zoom, and page turns feel native
- * - Zero-allocation RGBA buffer probing for page-turn & scroll detection
- * - Rapid settle detection + smooth fade-out/fade-in overlay transitions
- * - Concurrent color sampling + progressive cache-first bubble rendering
+ * Event-driven foreground MediaProjection service:
+ * - Reacts directly to SurfaceFlinger frame updates (OnImageAvailableListener)
+ * - Immediately fades out stale bubbles when you scroll, pan, zoom, or flip a page
+ * - Debounces 260ms until motion stops, then captures the retained settled frame (never null!)
+ * - Masks self-caused overlay repaints so it never self-triggers
  */
 class AutoTranslateService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val translateMutex = Mutex()
-    private val touchWakeChannel = Channel<Unit>(Channel.CONFLATED)
 
     private lateinit var settingsRepo: SettingsRepository
     private lateinit var translationManager: TranslationManager
@@ -66,10 +62,15 @@ class AutoTranslateService : Service() {
     private val changeDetector = FrameChangeDetector()
     private val ocrEngine = OcrEngine()
 
-    private var monitorJob: Job? = null
+    private var pendingAutoTranslateJob: Job? = null
     private var lastTranslatedSignature: FrameChangeDetector.FrameSignature? = null
     @Volatile
+    private var ignoreOwnOverlayUntilMs: Long = 0L
+    @Volatile
     private var recentTouchUntilMs: Long = 0L
+    @Volatile
+    private var lastFrameCheckMs: Long = 0L
+    @Volatile
     private var isBusy = false
 
     override fun onCreate() {
@@ -132,6 +133,7 @@ class AutoTranslateService : Service() {
         captureManager = ScreenCaptureManager(
             context = this,
             mediaProjection = projection,
+            onFrameAvailable = { onScreenFrameUpdated() },
             onProjectionStopped = { stopSelf() }
         )
 
@@ -143,6 +145,7 @@ class AutoTranslateService : Service() {
         _isRunning.value = true
         syncControllerUi()
 
+        // Warm up offline fallback model quietly in background
         serviceScope.launch {
             val s = settingsRepo.current()
             try {
@@ -151,18 +154,82 @@ class AutoTranslateService : Service() {
             }
         }
 
-        startMonitorLoop()
-
         if (settingsRepo.current().autoTranslateEnabled) {
-            serviceScope.launch {
-                delay(240)
-                translateCurrentScreen(hideOverlayFirst = false)
+            scheduleDebouncedAutoTranslate(delayMs = 400L)
+        }
+    }
+
+    /**
+     * Called directly from ScreenCaptureManager whenever SurfaceFlinger paints a new frame
+     * (page turn, scroll, pan, zoom, or UI animation).
+     */
+    private fun onScreenFrameUpdated() {
+        val now = System.currentTimeMillis()
+        if (now < ignoreOwnOverlayUntilMs) return
+        if (isBusy) return
+
+        val settings = settingsRepo.current()
+        if (!settings.autoTranslateEnabled) return
+        if (overlayManager?.isInspectMode() == true) return
+
+        // Throttle luminance diff checks to at most once every 70ms during 60fps scrolling
+        if (now - lastFrameCheckMs < 70L) {
+            // If we already have a pending settle job, push its deadline forward while scrolling
+            if (pendingAutoTranslateJob?.isActive == true) {
+                scheduleDebouncedAutoTranslate(settings.settleDelayMs.coerceIn(180L, 600L))
+            }
+            return
+        }
+        lastFrameCheckMs = now
+
+        serviceScope.launch {
+            val capture = captureManager ?: return@launch
+            if (capture.reconfigureIfDisplayChanged()) {
+                markOwnOverlayUpdate()
+                withContext(Dispatchers.Main) { overlayManager?.clearOverlays() }
+                lastTranslatedSignature = null
+                scheduleDebouncedAutoTranslate(350L)
+                return@launch
+            }
+
+            val excluded = withContext(Dispatchers.Main) {
+                overlayManager?.getNormalizedOverlayRects() ?: emptyList()
+            }
+            val currentSig = capture.getLatestFrameSignature(changeDetector, excluded) ?: return@launch
+            val diff = changeDetector.computeDifference(lastTranslatedSignature, currentSig)
+
+            val threshold = if (System.currentTimeMillis() < recentTouchUntilMs) {
+                0.016f
+            } else {
+                FrameChangeDetector.PAGE_CHANGE_THRESHOLD
+            }
+
+            if (diff >= threshold) {
+                // Real page turn, scroll, pan, or zoom detected: fade out old bubbles immediately
+                markOwnOverlayUpdate()
+                withContext(Dispatchers.Main) { overlayManager?.clearOverlays() }
+                scheduleDebouncedAutoTranslate(settings.settleDelayMs.coerceIn(180L, 600L))
             }
         }
     }
 
+    private fun scheduleDebouncedAutoTranslate(delayMs: Long) {
+        pendingAutoTranslateJob?.cancel()
+        pendingAutoTranslateJob = serviceScope.launch {
+            delay(delayMs)
+            if (!settingsRepo.current().autoTranslateEnabled) return@launch
+            if (overlayManager?.isInspectMode() == true) return@launch
+            translateCurrentScreen(hideOverlayFirst = false)
+        }
+    }
+
+    private fun markOwnOverlayUpdate(durationMs: Long = 260L) {
+        ignoreOwnOverlayUntilMs = System.currentTimeMillis() + durationMs
+    }
+
     private val controllerCallbacks = object : FloatingControllerView.Callbacks {
         override fun onTranslateNowClicked() {
+            pendingAutoTranslateJob?.cancel()
             serviceScope.launch {
                 translateCurrentScreen(hideOverlayFirst = true)
             }
@@ -175,15 +242,19 @@ class AutoTranslateService : Service() {
             if (next) {
                 lastTranslatedSignature = null
                 serviceScope.launch { translateCurrentScreen(hideOverlayFirst = true) }
+            } else {
+                pendingAutoTranslateJob?.cancel()
             }
         }
 
         override fun onToggleVisibility() {
+            markOwnOverlayUpdate()
             overlayManager?.toggleUserOverlayVisibility()
             syncControllerUi()
         }
 
         override fun onToggleInspectMode() {
+            markOwnOverlayUpdate()
             overlayManager?.toggleInspectMode()
             syncControllerUi()
         }
@@ -217,79 +288,7 @@ class AutoTranslateService : Service() {
         override fun onDragReleased() = Unit
 
         override fun onScreenTouchedOutside() {
-            // User touched/swiped/zoomed the manga app: wake monitor loop immediately
-            recentTouchUntilMs = System.currentTimeMillis() + 1600L
-            touchWakeChannel.trySend(Unit)
-        }
-    }
-
-    /**
-     * Zero-allocation polling loop with instant touch-outside wakeup:
-     * - Idle while reading: low-frequency check (saves battery)
-     * - Active touch/pan/zoom/page-turn: switches to 80ms burst probing so old bubbles fade out
-     *   immediately as you move/zoom, and new bubbles fade in as soon as you release.
-     */
-    private fun startMonitorLoop() {
-        monitorJob?.cancel()
-        monitorJob = serviceScope.launch {
-            while (isActive) {
-                val settings = settingsRepo.current()
-                val inTouchBurst = System.currentTimeMillis() < recentTouchUntilMs
-                val waitMs = if (inTouchBurst) 80L else settings.scanIntervalMs.coerceIn(220L, 1500L)
-
-                // Sleep until either the poll interval elapses OR the user touches the manga screen
-                withTimeoutOrNull(waitMs) {
-                    touchWakeChannel.receive()
-                }
-
-                if (!settings.autoTranslateEnabled || isBusy) continue
-                if (overlayManager?.isInspectMode() == true) continue
-                val capture = captureManager ?: continue
-
-                if (capture.reconfigureIfDisplayChanged()) {
-                    withContext(Dispatchers.Main) { overlayManager?.clearOverlays() }
-                    lastTranslatedSignature = null
-                    delay(180)
-                    continue
-                }
-
-                val excluded = withContext(Dispatchers.Main) {
-                    overlayManager?.getNormalizedOverlayRects() ?: emptyList()
-                }
-                val probeSig = capture.probeLatestFrameSignature(changeDetector, excluded) ?: continue
-
-                val diff = changeDetector.computeDifference(lastTranslatedSignature, probeSig)
-                val activeThreshold = if (System.currentTimeMillis() < recentTouchUntilMs) {
-                    0.018f // Sensitive during active pan/zoom so bubbles fade out immediately
-                } else {
-                    FrameChangeDetector.PAGE_CHANGE_THRESHOLD
-                }
-
-                if (diff < activeThreshold) {
-                    continue
-                }
-
-                // Screen is panning, zooming, or flipping page: smoothly fade out old overlays
-                withContext(Dispatchers.Main) { overlayManager?.clearOverlays() }
-
-                // Wait for pan/zoom/page-turn motion to finish settling
-                var prevSig = probeSig
-                val settleStep = settings.settleDelayMs.coerceIn(90L, 600L)
-                for (attempt in 0 until 16) {
-                    delay(settleStep)
-                    if (!settingsRepo.current().autoTranslateEnabled) break
-                    val nextSig = capture.probeLatestFrameSignature(changeDetector) ?: continue
-                    val motion = changeDetector.computeDifference(prevSig, nextSig)
-                    prevSig = nextSig
-                    if (motion < FrameChangeDetector.SETTLED_THRESHOLD) {
-                        break
-                    }
-                }
-
-                if (settingsRepo.current().autoTranslateEnabled) {
-                    translateCurrentScreen(hideOverlayFirst = false)
-                }
-            }
+            recentTouchUntilMs = System.currentTimeMillis() + 1800L
         }
     }
 
@@ -303,15 +302,16 @@ class AutoTranslateService : Service() {
             syncControllerUi()
 
             if (hideOverlayFirst) {
+                markOwnOverlayUpdate(320L)
                 withContext(Dispatchers.Main) {
                     overlayManager?.setOverlayCanvasTemporarilyHidden(true)
                 }
-                // Wait ~2 vsyncs for SurfaceFlinger to composite the raw manga page
-                delay(55)
+                delay(75)
             }
 
-            val frame = capture.acquireLatestFrame()
+            val frame = capture.acquireLatestFrameSnapshot()
             if (hideOverlayFirst) {
+                markOwnOverlayUpdate(220L)
                 withContext(Dispatchers.Main) {
                     overlayManager?.setOverlayCanvasTemporarilyHidden(false)
                 }
@@ -319,86 +319,96 @@ class AutoTranslateService : Service() {
 
             if (frame == null) return
 
-            val rawSignature = changeDetector.computeSignature(frame.bitmap)
+            try {
+                val rawSignature = changeDetector.computeSignature(frame.bitmap)
 
-            // 1. Fast on-device OCR (1080px downscaled)
-            val ocrElements = ocrEngine.recognize(frame.bitmap, settings.sourceLanguage)
-            if (ocrElements.isEmpty()) {
-                lastTranslatedSignature = rawSignature
-                withContext(Dispatchers.Main) { overlayManager?.clearOverlays() }
-                return
-            }
-
-            // 2. Manga speech-bubble grouping (furigana strip, SFX filter, double-page spine aware)
-            val bubbles = MangaBubbleMerger.merge(
-                rawElements = ocrElements,
-                sourceLanguage = settings.sourceLanguage,
-                preset = settings.readingPreset,
-                imageWidth = frame.bitmap.width,
-                imageHeight = frame.bitmap.height,
-                filterFurigana = settings.filterFurigana,
-                filterSfx = settings.filterSfx
-            )
-            if (bubbles.isEmpty()) {
-                lastTranslatedSignature = rawSignature
-                withContext(Dispatchers.Main) { overlayManager?.clearOverlays() }
-                return
-            }
-
-            // 3. Sample adaptive bubble colors in parallel with translation
-            val palettesDeferred = serviceScope.async(Dispatchers.Default) {
-                bubbles.map { bubble ->
-                    BubbleColorSampler.sample(
-                        bitmap = frame.bitmap,
-                        rect = Rect(bubble.left, bubble.top, bubble.right, bubble.bottom),
-                        opacityPercent = settings.overlayOpacityPercent,
-                        adaptive = settings.adaptiveBubbleColors
-                    )
+                // 1. Crisp full-resolution on-device OCR
+                val ocrElements = ocrEngine.recognize(frame.bitmap, settings.sourceLanguage)
+                if (ocrElements.isEmpty()) {
+                    lastTranslatedSignature = rawSignature
+                    markOwnOverlayUpdate()
+                    withContext(Dispatchers.Main) { overlayManager?.clearOverlays() }
+                    return
                 }
-            }
 
-            // 4. Batch translate with progressive cache-first rendering
-            val translations = translationManager.translateAll(
-                texts = bubbles.map { it.text },
-                settings = settings,
-                onCachedPartial = { partial ->
-                    val palettes = palettesDeferred.await()
-                    val partialItems = buildOverlayItems(
-                        bubbles = bubbles,
-                        translations = partial,
-                        palettes = palettes,
-                        scaleX = frame.scaleToScreenX,
-                        scaleY = frame.scaleToScreenY
-                    )
-                    if (partialItems.isNotEmpty()) {
-                        withContext(Dispatchers.Main) {
-                            overlayManager?.updateTranslations(
-                                partialItems,
-                                settings.fontScalePercent,
-                                settings.outlinedTextMode
-                            )
-                        }
+                // 2. Manga speech-bubble grouping (Japanese vertical RTL, furigana strip, SFX filter)
+                val bubbles = MangaBubbleMerger.merge(
+                    rawElements = ocrElements,
+                    sourceLanguage = settings.sourceLanguage,
+                    preset = settings.readingPreset,
+                    imageWidth = frame.bitmap.width,
+                    imageHeight = frame.bitmap.height,
+                    filterFurigana = settings.filterFurigana,
+                    filterSfx = settings.filterSfx
+                )
+                if (bubbles.isEmpty()) {
+                    lastTranslatedSignature = rawSignature
+                    markOwnOverlayUpdate()
+                    withContext(Dispatchers.Main) { overlayManager?.clearOverlays() }
+                    return
+                }
+
+                // 3. Sample adaptive bubble colors in parallel with translation
+                val palettesDeferred = serviceScope.async(Dispatchers.Default) {
+                    bubbles.map { bubble ->
+                        BubbleColorSampler.sample(
+                            bitmap = frame.bitmap,
+                            rect = Rect(bubble.left, bubble.top, bubble.right, bubble.bottom),
+                            opacityPercent = settings.overlayOpacityPercent,
+                            adaptive = settings.adaptiveBubbleColors
+                        )
                     }
                 }
-            )
 
-            val palettes = palettesDeferred.await()
-            val finalItems = buildOverlayItems(
-                bubbles = bubbles,
-                translations = translations,
-                palettes = palettes,
-                scaleX = frame.scaleToScreenX,
-                scaleY = frame.scaleToScreenY
-            )
-
-            lastTranslatedSignature = rawSignature
-
-            withContext(Dispatchers.Main) {
-                overlayManager?.updateTranslations(
-                    finalItems,
-                    settings.fontScalePercent,
-                    settings.outlinedTextMode
+                // 4. Batch translate with progressive cache-first rendering
+                val translations = translationManager.translateAll(
+                    texts = bubbles.map { it.text },
+                    settings = settings,
+                    onCachedPartial = { partial ->
+                        val palettes = palettesDeferred.await()
+                        val partialItems = buildOverlayItems(
+                            bubbles = bubbles,
+                            translations = partial,
+                            palettes = palettes,
+                            scaleX = frame.scaleToScreenX,
+                            scaleY = frame.scaleToScreenY
+                        )
+                        if (partialItems.isNotEmpty()) {
+                            markOwnOverlayUpdate(280L)
+                            withContext(Dispatchers.Main) {
+                                overlayManager?.updateTranslations(
+                                    partialItems,
+                                    settings.fontScalePercent,
+                                    settings.outlinedTextMode
+                                )
+                            }
+                        }
+                    }
                 )
+
+                val palettes = palettesDeferred.await()
+                val finalItems = buildOverlayItems(
+                    bubbles = bubbles,
+                    translations = translations,
+                    palettes = palettes,
+                    scaleX = frame.scaleToScreenX,
+                    scaleY = frame.scaleToScreenY
+                )
+
+                lastTranslatedSignature = rawSignature
+                markOwnOverlayUpdate(320L)
+
+                withContext(Dispatchers.Main) {
+                    overlayManager?.updateTranslations(
+                        finalItems,
+                        settings.fontScalePercent,
+                        settings.outlinedTextMode
+                    )
+                }
+            } finally {
+                if (!frame.bitmap.isRecycled) {
+                    frame.bitmap.recycle()
+                }
             }
         } catch (_: Exception) {
             // Keep service resilient; never crash while reading
@@ -483,7 +493,7 @@ class AutoTranslateService : Service() {
 
     override fun onDestroy() {
         _isRunning.value = false
-        monitorJob?.cancel()
+        pendingAutoTranslateJob?.cancel()
         captureManager?.stop()
         captureManager = null
         overlayManager?.detach()

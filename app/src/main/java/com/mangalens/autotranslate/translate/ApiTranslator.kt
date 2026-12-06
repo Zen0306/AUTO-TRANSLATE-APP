@@ -34,7 +34,8 @@ class ApiTranslator {
             TranslationEngineType.GEMINI_API -> translateWithGemini(texts, settings, apiKey, recentContext)
             TranslationEngineType.OPENAI_COMPATIBLE -> translateWithOpenAi(texts, settings, apiKey, recentContext)
             TranslationEngineType.DEEPL_API -> translateWithDeepL(texts, settings, apiKey)
-            TranslationEngineType.ON_DEVICE_MLKIT -> texts
+            TranslationEngineType.ON_DEVICE_MLKIT,
+            TranslationEngineType.FREE_ONLINE_GOOGLE -> texts
         }
     }
 

@@ -16,6 +16,7 @@ import java.util.ArrayDeque
 class TranslationManager(
     cacheFile: File? = null,
     private val cache: TranslationCache = TranslationCache(maxEntries = 1500, diskFile = cacheFile),
+    private val freeOnlineTranslator: FreeOnlineTranslator = FreeOnlineTranslator(),
     private val mlKitTranslator: MlKitOnDeviceTranslator = MlKitOnDeviceTranslator(),
     private val apiTranslator: ApiTranslator = ApiTranslator()
 ) {
@@ -77,13 +78,27 @@ class TranslationManager(
             val missTexts = uniqueMisses.values.map { indices -> texts[indices.first()] }
             val recentContext = synchronized(chapterContext) { chapterContext.toList() }
 
-            val translatedMisses = if (settings.engineType == TranslationEngineType.ON_DEVICE_MLKIT) {
-                mlKitTranslator.translateBatch(missTexts, settings.sourceLanguage, settings.targetLanguage)
-            } else {
-                try {
-                    apiTranslator.translateBatch(missTexts, settings, recentContext)
-                } catch (_: Exception) {
+            val translatedMisses = when (settings.engineType) {
+                TranslationEngineType.FREE_ONLINE_GOOGLE -> {
+                    try {
+                        freeOnlineTranslator.translateBatch(missTexts, settings.sourceLanguage, settings.targetLanguage)
+                    } catch (_: Exception) {
+                        mlKitTranslator.translateBatch(missTexts, settings.sourceLanguage, settings.targetLanguage)
+                    }
+                }
+                TranslationEngineType.ON_DEVICE_MLKIT -> {
                     mlKitTranslator.translateBatch(missTexts, settings.sourceLanguage, settings.targetLanguage)
+                }
+                else -> {
+                    try {
+                        apiTranslator.translateBatch(missTexts, settings, recentContext)
+                    } catch (_: Exception) {
+                        try {
+                            freeOnlineTranslator.translateBatch(missTexts, settings.sourceLanguage, settings.targetLanguage)
+                        } catch (_: Exception) {
+                            mlKitTranslator.translateBatch(missTexts, settings.sourceLanguage, settings.targetLanguage)
+                        }
+                    }
                 }
             }
 
