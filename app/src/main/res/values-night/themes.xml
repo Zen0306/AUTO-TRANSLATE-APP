@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MangaLens" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#8B7EFF</item>
+        <item name="colorOnPrimary">#100D2B</item>
+        <item name="colorSecondary">@color/brand_secondary</item>
+        <item name="android:colorBackground">@color/surface_bg_night</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Overlay permission to render translated speech bubbles over manga reader apps -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- Foreground service + MediaProjection for continuous screen capture -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+
+    <!-- Notification permission on Android 13+ -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Internet permission for downloading ML Kit offline language packs and optional high-accuracy API translation -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:name=".MangaLensApp"
+        android:allowBackup="true"
+        android:icon="@drawable/ic_launcher_manga"
+        android:label="@string/app_name"
+        android:roundIcon="@drawable/ic_launcher_manga"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MangaLens"
+        tools:targetApi="35">
+
+        <!-- Pre-fetch thin Google Play Services OCR modules on install for instant startup -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr,ocr_japanese,ocr_korean,ocr_chinese" />
+
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Transparent trampoline activity to request MediaProjection from Quick Settings Tile -->
+        <activity
+            android:name=".ui.ScreenCapturePermissionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.MangaLens.Transparent" />
+
+        <service
+            android:name=".service.AutoTranslateService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <!-- Quick Settings Tile so readers can toggle MangaLens from the notification shade -->
+        <service
+            android:name=".service.QuickToggleTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_translate"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+    </application>
+
+</manifest>

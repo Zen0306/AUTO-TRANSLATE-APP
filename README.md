@@ -1,0 +1,92 @@
+# MangaLens Auto-Translate (Android) — v1.1.0
+
+A lightweight, fast, and accurate **Android screen auto-translation app** purpose-built for reading **manga, manhwa, and manhua** on **phones and tablets**.
+
+## What's New in v1.1.0
+- **Seamless Pan, Zoom & Page-Turn Experience**: Instant outside-touch wakeup (`FLAG_WATCH_OUTSIDE_TOUCH`), `80 ms` zero-allocation burst detection, smooth `90 ms` fade-out while moving/zooming, `140 ms` fade-in when settled, and 3-second auto-dimming edge pill.
+- **Faster Translation Pipeline**: Zero-allocation RGBA `ByteBuffer` probing, reusable `Bitmap` pool, 1080 px OCR downscaling, concurrent color sampling + translation, progressive cache-first rendering, persistent disk LRU cache, and `thinkingBudget = 0` on Gemini 2.5 Flash.
+- **Higher Manga Accuracy & UX**: Japanese furigana stripping, stylized SFX filter, tablet landscape double-page spread spine separation, rolling chapter context + character glossary, comic lettering + transparent outlined text mode, and `TXT` tap-to-inspect & copy original text.
+- **Lightweight Per-ABI APKs**: Switched to thin Google Play Services ML Kit OCR clients + ABI splits (`arm64-v8a` / `armeabi-v7a`).
+
+---
+
+## Why MangaLens?
+
+- **Automatic Page-Turn & Scroll Detection**: Uses an ultra-fast `16×24` luminance-grid diff (< 0.2 ms per check) that ignores its own overlay bubbles. When you flip a manga page or scroll a webtoon, stale bubbles disappear immediately and new translations appear as soon as the page settles.
+- **Manga-First OCR & Speech-Bubble Merger**:
+  - Powered by on-device **Google ML Kit Text Recognition v2** (Japanese vertical & horizontal, Korean, Chinese, and Latin).
+  - **`MangaBubbleMerger`** clusters adjacent vertical Japanese/Chinese columns (right-to-left) or stacked Korean/Latin lines into unified speech bubbles while filtering stray punctuation and edge page numbers.
+- **Seamless Adaptive Speech-Bubble Overlays**:
+  - **`BubbleColorSampler`** inspects the perimeter of each bubble to match white manga bubbles and dark narration boxes automatically.
+  - **`TranslationOverlayView`** auto-fits translated text with a binary-search `StaticLayout` pass and gently widens ultra-narrow vertical bubbles so horizontal translations stay crisp and readable.
+  - Full-screen touch pass-through: swipes, taps, and pinch-to-zoom go straight to your manga reader app (Mihon/Tachiyomi, Webtoon, Kindle, browser, etc.).
+- **Built for Phones & Tablets**:
+  - Responsive tablet two-column settings dashboard (`layout-sw600dp`).
+  - Automatic `MediaProjection` reconfiguration on screen rotation (e.g. landscape double-page spreads on tablets).
+  - Unobtrusive, draggable, edge-snapping floating pill + Android **Quick Settings Tile** for 1-tap toggle from inside any reader app.
+- **Lightweight & Fast, Yet Accurate**:
+  - Pure Kotlin + Android Views + Coroutines (no bloated frameworks), R8 minification & resource shrinking in release builds.
+  - Downscales high-DPI/4K screens to OCR-optimal resolution (max 1280px longest edge) and recycles every frame immediately to keep RAM low.
+  - **LRU Translation Cache** prevents re-translating when flipping back a page or scrolling slightly.
+  - **Hybrid Translation Engines**:
+    - **On-Device ML Kit (Default)**: ~30 ms offline translation, zero API keys, free forever (~30 MB per language pack).
+    - **Optional Context-Aware API Mode**: Plug in your own **Gemini Flash**, **OpenAI-compatible**, or **DeepL** API key for full-page context-aware manga dialogue translation — with automatic offline fallback if you lose signal.
+
+---
+
+## Architecture Overview
+
+```text
+app/src/main/java/com/mangalens/autotranslate/
+├── capture/
+│   ├── ScreenCaptureManager.kt      # MediaProjection + downscaled ImageReader + rotation handling
+│   └── FrameChangeDetector.kt       # 16×24 luminance-grid diff with overlay-rect masking
+├── ocr/
+│   ├── OcrEngine.kt                 # Single-instance lazy ML Kit Text Recognition v2
+│   └── MangaBubbleMerger.kt         # Vertical/horizontal bubble clustering + BubbleColorSampler
+├── translate/
+│   ├── TranslationCache.kt          # Thread-safe LRU cache with whitespace normalization
+│   ├── MlKitOnDeviceTranslator.kt   # Fast offline ML Kit translation & model downloader
+│   ├── ApiTranslator.kt             # Zero-dependency batch HTTP client (Gemini / OpenAI / DeepL)
+│   └── TranslationManager.kt        # Cache-first orchestrator with offline fallback
+├── overlay/
+│   ├── TranslationOverlayView.kt    # Adaptive speech-bubble canvas with StaticLayout auto-fit
+│   ├── FloatingControllerView.kt    # Edge-snapping translucent manga control pill
+│   └── OverlayManager.kt            # WindowManager overlay lifecycle
+├── service/
+│   ├── AutoTranslateService.kt      # MediaProjection foreground service + settle-debounced loop
+│   └── QuickToggleTileService.kt    # Quick Settings Tile for 1-tap launch/stop
+└── ui/
+    ├── MainActivity.kt              # Phone & tablet Material 3 dashboard
+    └── ScreenCapturePermissionActivity.kt
+```
+
+---
+
+## Building & Testing
+
+### Requirements
+- Android Studio Ladybug+ or CLI with JDK 17+ and Android SDK 35 (`compileSdk = 35`, `minSdk = 26`).
+
+### Build Debug APK & Run Unit Tests
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
+The APK will be generated at:
+`app/build/outputs/apk/debug/app-debug.apk`
+
+### Build Shrunk Release APK
+```bash
+./gradlew assembleRelease
+```
+
+---
+
+## Quick Start on Your Phone or Tablet
+
+1. Install the APK and open **MangaLens Auto-Translate**.
+2. Tap **Grant Permission** to allow *Display over other apps*.
+3. Choose your **Manga / Screen Language** (e.g. `Japanese (Manga)` or `Korean (Manhwa)`) and **Target Language**.
+4. *(Recommended)* Tap **Pre-Download Offline Language Pack** so translations work instantly offline.
+5. Tap **Start Screen Translation**, approve screen capture, and open your favorite manga reader!
+6. Tap the small floating edge pill (`JP` / `KR`) anytime to toggle **AUTO / TAP** mode, scan manually, hide overlays to peek at original art, switch language, or stop.

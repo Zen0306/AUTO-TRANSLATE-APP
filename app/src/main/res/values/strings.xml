@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MangaLens Auto-Translate</string>
+    <string name="app_subtitle">Lightweight screen translator built for manga &amp; webtoons on phones and tablets</string>
+    <string name="tile_label">MangaLens</string>
+
+    <string name="notification_channel_name">Screen Auto-Translation</string>
+    <string name="notification_channel_desc">Shows while MangaLens is actively translating manga pages on your screen</string>
+    <string name="notification_title">MangaLens is active</string>
+    <string name="notification_text">Auto-translating speech bubbles as you read</string>
+    <string name="action_stop">Stop</string>
+
+    <string name="status_ready">Ready</string>
+    <string name="status_running">Translating</string>
+    <string name="btn_start_translate">Start Screen Translation</string>
+    <string name="btn_stop_translate">Stop Translation</string>
+
+    <string name="permission_overlay_title">Overlay Permission Needed</string>
+    <string name="permission_overlay_desc">Allows MangaLens to place clean translated speech bubbles over your manga reader app.</string>
+    <string name="btn_grant_permission">Grant Permission</string>
+
+    <string name="section_languages">Languages &amp; Manga Mode</string>
+    <string name="label_source_lang">Manga / Screen Language</string>
+    <string name="label_target_lang">Translate Into</string>
+    <string name="label_reading_preset">Reading Layout Preset</string>
+    <string name="btn_download_offline_pack">Pre-Download Offline Language Pack (~30 MB)</string>
+    <string name="btn_downloading_pack">Downloading offline pack…</string>
+
+    <string name="section_engine">Translation Engine</string>
+    <string name="label_engine">Engine</string>
+    <string name="hint_api_key">API Key (stored only on this device)</string>
+    <string name="hint_api_model">Model (optional, e.g. gemini-2.5-flash or gpt-4o-mini)</string>
+    <string name="hint_api_base_url">Custom Base URL (optional)</string>
+    <string name="hint_glossary">Chapter Glossary (optional, e.g. ルフィ=Luffy, 先生=Sensei)</string>
+
+    <string name="section_display">Reading &amp; Performance</string>
+    <string name="label_auto_translate">Auto-translate on page turn / scroll</string>
+    <string name="label_adaptive_colors">Adaptive bubble colors (white &amp; dark boxes)</string>
+    <string name="label_filter_furigana">Strip Japanese furigana (cleaner manga OCR)</string>
+    <string name="label_filter_sfx">Skip stylized SFX sound effects</string>
+    <string name="label_outlined_mode">Transparent outlined text (no bubble box)</string>
+    <string name="label_opacity">Bubble Opacity</string>
+    <string name="label_font_scale">Text Size Scale</string>
+
+    <string name="toast_grant_overlay_first">Please grant "Display over other apps" permission first.</string>
+    <string name="toast_capture_denied">Screen capture permission was not granted.</string>
+    <string name="toast_pack_ready">Offline pack ready (%1$s → %2$s)!</string>
+    <string name="toast_pack_failed">Download failed: %1$s</string>
+
+    <string name="cd_scan_now">Translate screen now</string>
+    <string name="cd_toggle_visibility">Hide or show translated bubbles</string>
+    <string name="cd_stop_service">Stop screen translation</string>
+    <string name="cd_collapse">Collapse toolbar</string>
+</resources>

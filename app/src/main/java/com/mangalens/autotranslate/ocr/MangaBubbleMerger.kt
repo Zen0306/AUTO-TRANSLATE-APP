@@ -1,0 +1,357 @@
+package com.mangalens.autotranslate.ocr
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import com.mangalens.autotranslate.model.MergedBubble
+import com.mangalens.autotranslate.model.OcrTextElement
+import com.mangalens.autotranslate.model.ReadingPreset
+import com.mangalens.autotranslate.model.SourceLanguage
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Groups raw OCR lines/blocks into clean speech bubbles for manga, manhwa, and general screens.
+ * Includes:
+ * - Vertical Japanese/Chinese right-to-left column merging
+ * - Furigana stripping (thin ruby columns adjacent to kanji columns)
+ * - Stylized SFX (onomatopoeia) filtering
+ * - Status/navigation bar safe-margin filtering
+ * - Tablet landscape double-page spread spine awareness
+ */
+object MangaBubbleMerger {
+
+    private val NOISE_ONLY_REGEX = Regex("^[\\s\\p{Punct}・ー〜～…！？。、「」『』（）()\\[\\]{}|/\\\\_\\-=+*~`'\"]+$")
+    private val PURE_NUMBER_REGEX = Regex("^\\d{1,3}$")
+    private val KANA_ONLY_REGEX = Regex("^[\\u3040-\\u309F\\u30A0-\\u30FFー・]+$")
+    private val KATAKANA_SFX_REGEX = Regex("^[\\u30A0-\\u30FFーッっ!?！？・]{2,8}$")
+    private val REPEATED_CHAR_SFX_REGEX = Regex("^(.)\\1{2,}[!?！？ー]*$")
+    private val REPEATED_PAIR_SFX_REGEX = Regex("^(.{2})\\1+[!?！？ー]*$")
+
+    fun merge(
+        rawElements: List<OcrTextElement>,
+        sourceLanguage: SourceLanguage,
+        preset: ReadingPreset,
+        imageWidth: Int,
+        imageHeight: Int,
+        filterFurigana: Boolean = true,
+        filterSfx: Boolean = true
+    ): List<MergedBubble> {
+        var cleaned = rawElements
+            .map { it.copy(text = it.text.trim()) }
+            .filter { el -> isValidTextElement(el, imageHeight) }
+
+        if (cleaned.isEmpty()) return emptyList()
+
+        // Strip tiny Japanese furigana (ruby) columns before clustering so kanji aren't garbled
+        if (filterFurigana && sourceLanguage == SourceLanguage.JAPANESE) {
+            cleaned = stripFurigana(cleaned)
+        }
+
+        if (cleaned.isEmpty()) return emptyList()
+
+        val isDoublePageSpread = preset.rightToLeftOrder && imageWidth > imageHeight * 1.15f
+        val spineX = imageWidth / 2
+
+        val n = cleaned.size
+        val parent = IntArray(n) { it }
+
+        fun find(x: Int): Int {
+            var cur = x
+            while (parent[cur] != cur) {
+                parent[cur] = parent[parent[cur]]
+                cur = parent[cur]
+            }
+            return cur
+        }
+
+        fun union(a: Int, b: Int) {
+            val ra = find(a)
+            val rb = find(b)
+            if (ra != rb) parent[ra] = rb
+        }
+
+        for (i in 0 until n) {
+            for (j in i + 1 until n) {
+                if (shouldMerge(cleaned[i], cleaned[j], preset, imageWidth, imageHeight, isDoublePageSpread, spineX)) {
+                    union(i, j)
+                }
+            }
+        }
+
+        val groups = LinkedHashMap<Int, MutableList<OcrTextElement>>()
+        for (i in 0 until n) {
+            groups.getOrPut(find(i)) { mutableListOf() }.add(cleaned[i])
+        }
+
+        val joinWithSpace = sourceLanguage == SourceLanguage.KOREAN || sourceLanguage == SourceLanguage.LATIN
+
+        val merged = groups.values
+            .mapNotNull { group -> buildMergedBubble(group, preset, joinWithSpace) }
+            .filter { bubble -> !filterSfx || !isLikelySfx(bubble, sourceLanguage) }
+
+        return merged.sortedWith(
+            when {
+                isDoublePageSpread -> {
+                    // Tablet landscape two-page spread: finish right page completely before left page
+                    compareByDescending<MergedBubble> { ((it.left + it.right) / 2) >= spineX }
+                        .thenBy { it.top / max(1, imageHeight / 6) }
+                        .thenByDescending { it.right }
+                }
+                preset.rightToLeftOrder -> {
+                    compareBy<MergedBubble> { it.top / max(1, imageHeight / 6) }.thenByDescending { it.right }
+                }
+                else -> {
+                    compareBy<MergedBubble> { it.top }.thenBy { it.left }
+                }
+            }
+        )
+    }
+
+    /**
+     * Removes narrow vertical kana-only columns sitting immediately adjacent to a wider
+     * vertical kanji column with overlapping Y span (classic Japanese manga furigana).
+     */
+    private fun stripFurigana(elements: List<OcrTextElement>): List<OcrTextElement> {
+        if (elements.size < 2) return elements
+        return elements.filterIndexed { idx, candidate ->
+            if (!candidate.isVertical || !KANA_ONLY_REGEX.matches(candidate.text)) {
+                return@filterIndexed true
+            }
+            val isRubyOfNeighbor = elements.indices.any { otherIdx ->
+                if (otherIdx == idx) return@any false
+                val main = elements[otherIdx]
+                if (!main.isVertical) return@any false
+
+                val significantlyNarrower = candidate.width <= main.width * 0.52f
+                val hGap = horizontalGap(candidate, main)
+                val closeHorizontally = hGap <= max(main.width * 0.65f, 12f)
+                val yOverlap = overlapLength(candidate.top, candidate.bottom, main.top, main.bottom)
+                val overlapsVertically = yOverlap >= candidate.height * 0.55f
+
+                significantlyNarrower && closeHorizontally && overlapsVertically
+            }
+            !isRubyOfNeighbor
+        }
+    }
+
+    private fun isLikelySfx(bubble: MergedBubble, sourceLanguage: SourceLanguage): Boolean {
+        val t = bubble.text.replace(" ", "")
+        if (t.length <= 1) return false
+        if (REPEATED_CHAR_SFX_REGEX.matches(t) || REPEATED_PAIR_SFX_REGEX.matches(t)) {
+            return true
+        }
+        // Short standalone katakana sound effects (e.g. ドン, バン, ゴゴゴ) in Japanese manga
+        if (sourceLanguage == SourceLanguage.JAPANESE && KATAKANA_SFX_REGEX.matches(t) && t.length <= 5) {
+            // Keep common short katakana words with long vowel or standard loanwords only if small;
+            // large stylized SFX have big character bounding boxes
+            val approxCharSize = max(bubble.width, bubble.height).toFloat() / max(1, t.length)
+            if (approxCharSize >= 48f) return true
+        }
+        return false
+    }
+
+    private fun isValidTextElement(el: OcrTextElement, imageHeight: Int): Boolean {
+        if (el.text.isEmpty()) return false
+        if (el.width < 6 || el.height < 6) return false
+        // Exclude system status bar (top 3.2%) and gesture/nav bar (bottom 3.2%)
+        if (el.bottom <= imageHeight * 0.032f || el.top >= imageHeight * 0.968f) return false
+        // Skip pure punctuation / stray symbols of length 1-2
+        if (el.text.length <= 2 && NOISE_ONLY_REGEX.matches(el.text)) return false
+        // Skip tiny page numbers sitting in the very top/bottom 5% margins
+        val inEdgeMargin = el.top < imageHeight * 0.05f || el.bottom > imageHeight * 0.95f
+        if (inEdgeMargin && PURE_NUMBER_REGEX.matches(el.text)) return false
+        return true
+    }
+
+    private fun shouldMerge(
+        a: OcrTextElement,
+        b: OcrTextElement,
+        preset: ReadingPreset,
+        imageWidth: Int,
+        imageHeight: Int,
+        isDoublePageSpread: Boolean,
+        spineX: Int
+    ): Boolean {
+        // Never merge bubbles across the center spine of a tablet double-page spread
+        if (isDoublePageSpread) {
+            val aOnRight = a.centerX >= spineX
+            val bOnRight = b.centerX >= spineX
+            if (aOnRight != bOnRight) return false
+        }
+
+        val hGap = horizontalGap(a, b)
+        val vGap = verticalGap(a, b)
+
+        val maxClusterWidth = (imageWidth * (if (isDoublePageSpread) 0.34f else 0.58f)).toInt()
+        val maxClusterHeight = (imageHeight * 0.45f).toInt()
+        val combinedWidth = max(a.right, b.right) - min(a.left, b.left)
+        val combinedHeight = max(a.bottom, b.bottom) - min(a.top, b.top)
+        if (combinedWidth > maxClusterWidth || combinedHeight > maxClusterHeight) {
+            return false
+        }
+
+        val bothVertical = a.isVertical && b.isVertical
+        val verticalMode = bothVertical || (preset.verticalTextPriority && (a.isVertical || b.isVertical))
+
+        return if (verticalMode) {
+            val avgColWidth = (min(a.width, b.width) + max(a.width, b.width)) / 2f
+            val yOverlap = overlapLength(a.top, a.bottom, b.top, b.bottom)
+            val minHeight = min(a.height, b.height).toFloat()
+            val hasVerticalOverlap = yOverlap > 0 || vGap <= avgColWidth * 0.6f
+            val closeHorizontally = hGap <= max(avgColWidth * 1.45f, 18f)
+
+            val xOverlap = overlapLength(a.left, a.right, b.left, b.right)
+            val sameColumnStacked = xOverlap >= min(a.width, b.width) * 0.45f && vGap <= max(avgColWidth * 1.3f, 16f)
+
+            (hasVerticalOverlap && closeHorizontally && (yOverlap >= minHeight * 0.2f || vGap <= avgColWidth * 0.5f)) ||
+                sameColumnStacked
+        } else {
+            val avgLineHeight = (a.height + b.height) / 2f
+            val xOverlap = overlapLength(a.left, a.right, b.left, b.right)
+            val minWidth = min(a.width, b.width).toFloat()
+            val closeVertically = vGap <= max(avgLineHeight * 1.15f, 14f)
+            val alignedHorizontally = xOverlap >= minWidth * 0.25f || abs(a.centerX - b.centerX) <= max(a.width, b.width) * 0.5f
+
+            val yOverlap = overlapLength(a.top, a.bottom, b.top, b.bottom)
+            val sameLineAdjacent = yOverlap >= min(a.height, b.height) * 0.45f && hGap <= max(avgLineHeight * 1.4f, 16f)
+
+            (closeVertically && alignedHorizontally) || sameLineAdjacent
+        }
+    }
+
+    private fun buildMergedBubble(
+        group: List<OcrTextElement>,
+        preset: ReadingPreset,
+        joinWithSpace: Boolean
+    ): MergedBubble? {
+        if (group.isEmpty()) return null
+
+        val verticalVotes = group.count { it.isVertical }
+        val isVerticalBubble = verticalVotes * 2 >= group.size && (preset.verticalTextPriority || verticalVotes > 0)
+
+        val ordered = if (isVerticalBubble) {
+            val avgColWidth = group.map { it.width }.average().toFloat().coerceAtLeast(10f)
+            group.sortedWith(
+                compareByDescending<OcrTextElement> { (it.centerX / (avgColWidth * 0.85f)).toInt() }
+                    .thenBy { it.top }
+            )
+        } else {
+            val avgLineHeight = group.map { it.height }.average().toFloat().coerceAtLeast(10f)
+            group.sortedWith(
+                compareBy<OcrTextElement> { (it.centerY / (avgLineHeight * 0.85f)).toInt() }
+                    .thenBy { it.left }
+            )
+        }
+
+        val separator = if (joinWithSpace) " " else ""
+        val mergedText = ordered.joinToString(separator) { it.text }
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        if (mergedText.isEmpty()) return null
+
+        val left = group.minOf { it.left }
+        val top = group.minOf { it.top }
+        val right = group.maxOf { it.right }
+        val bottom = group.maxOf { it.bottom }
+
+        return MergedBubble(
+            text = mergedText,
+            left = left,
+            top = top,
+            right = right,
+            bottom = bottom,
+            isVerticalOrigin = isVerticalBubble
+        )
+    }
+
+    private fun horizontalGap(a: OcrTextElement, b: OcrTextElement): Int =
+        max(0, max(a.left - b.right, b.left - a.right))
+
+    private fun verticalGap(a: OcrTextElement, b: OcrTextElement): Int =
+        max(0, max(a.top - b.bottom, b.top - a.bottom))
+
+    private fun overlapLength(aStart: Int, aEnd: Int, bStart: Int, bEnd: Int): Int =
+        max(0, min(aEnd, bEnd) - max(aStart, bStart))
+}
+
+/**
+ * Samples the dominant background color around a speech bubble in a captured frame
+ * so overlays blend cleanly into white manga bubbles or black narration boxes.
+ */
+object BubbleColorSampler {
+
+    data class BubblePalette(
+        val backgroundColor: Int,
+        val textColor: Int,
+        val isDark: Boolean
+    )
+
+    fun sample(bitmap: Bitmap, rect: Rect, opacityPercent: Int, adaptive: Boolean): BubblePalette {
+        val alpha = ((opacityPercent.coerceIn(40, 100) / 100f) * 255).toInt()
+
+        if (!adaptive || bitmap.isRecycled) {
+            return BubblePalette(
+                backgroundColor = Color.argb(alpha, 250, 250, 252),
+                textColor = Color.rgb(18, 18, 22),
+                isDark = false
+            )
+        }
+
+        val maxX = bitmap.width - 1
+        val maxY = bitmap.height - 1
+        if (maxX <= 0 || maxY <= 0) {
+            return BubblePalette(Color.argb(alpha, 250, 250, 252), Color.rgb(18, 18, 22), false)
+        }
+
+        val sampleRect = Rect(
+            rect.left.coerceIn(0, maxX),
+            rect.top.coerceIn(0, maxY),
+            rect.right.coerceIn(0, maxX),
+            rect.bottom.coerceIn(0, maxY)
+        )
+
+        val lumaList = ArrayList<Int>(16)
+        val stepX = max(1, sampleRect.width() / 4)
+        val stepY = max(1, sampleRect.height() / 4)
+
+        for (i in 0..4) {
+            val x = (sampleRect.left + i * stepX).coerceIn(0, maxX)
+            val y = (sampleRect.top + i * stepY).coerceIn(0, maxY)
+            collectLuma(bitmap, x, sampleRect.top, lumaList)
+            collectLuma(bitmap, x, sampleRect.bottom, lumaList)
+            collectLuma(bitmap, sampleRect.left, y, lumaList)
+            collectLuma(bitmap, sampleRect.right, y, lumaList)
+        }
+
+        if (lumaList.isEmpty()) {
+            return BubblePalette(Color.argb(alpha, 250, 250, 252), Color.rgb(18, 18, 22), false)
+        }
+
+        lumaList.sort()
+        val medianLuma = lumaList[lumaList.size / 2]
+        val isDark = medianLuma < 115
+
+        return if (isDark) {
+            BubblePalette(
+                backgroundColor = Color.argb(alpha, 22, 23, 28),
+                textColor = Color.rgb(245, 246, 250),
+                isDark = true
+            )
+        } else {
+            BubblePalette(
+                backgroundColor = Color.argb(alpha, 252, 252, 250),
+                textColor = Color.rgb(18, 18, 22),
+                isDark = false
+            )
+        }
+    }
+
+    private fun collectLuma(bitmap: Bitmap, x: Int, y: Int, lumas: MutableList<Int>) {
+        val px = bitmap.getPixel(x, y)
+        val luma = (0.299f * Color.red(px) + 0.587f * Color.green(px) + 0.114f * Color.blue(px)).toInt()
+        lumas.add(luma)
+    }
+}
