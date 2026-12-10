@@ -28,6 +28,7 @@ class FloatingControllerView(
         fun onToggleAutoMode()
         fun onToggleVisibility()
         fun onToggleInspectMode()
+        fun onStartRegionSnip()
         fun onCycleSourceLanguage()
         fun onStopClicked()
         fun onDragMoved(deltaX: Int, deltaY: Int)
@@ -42,6 +43,7 @@ class FloatingControllerView(
     private val btnAuto: TextView
     private val btnScan: ImageButton
     private val btnToggleVisibility: ImageButton
+    private val btnSnip: TextView
     private val btnInspect: TextView
     private val btnLang: TextView
     private val btnStop: ImageButton
@@ -70,6 +72,7 @@ class FloatingControllerView(
         btnAuto = findViewById(R.id.btnAutoMode)
         btnScan = findViewById(R.id.btnScanNow)
         btnToggleVisibility = findViewById(R.id.btnToggleVisibility)
+        btnSnip = findViewById(R.id.btnRegionSnip)
         btnInspect = findViewById(R.id.btnInspectMode)
         btnLang = findViewById(R.id.btnQuickLang)
         btnStop = findViewById(R.id.btnStopService)
@@ -80,6 +83,10 @@ class FloatingControllerView(
         btnAuto.setOnClickListener { callbacks.onToggleAutoMode() }
         btnScan.setOnClickListener { callbacks.onTranslateNowClicked() }
         btnToggleVisibility.setOnClickListener { callbacks.onToggleVisibility() }
+        btnSnip.setOnClickListener {
+            setExpanded(false)
+            callbacks.onStartRegionSnip()
+        }
         btnInspect.setOnClickListener { callbacks.onToggleInspectMode() }
         btnLang.setOnClickListener { callbacks.onCycleSourceLanguage() }
         btnStop.setOnClickListener { callbacks.onStopClicked() }

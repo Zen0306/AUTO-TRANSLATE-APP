@@ -36,11 +36,12 @@ object MangaBubbleMerger {
         imageWidth: Int,
         imageHeight: Int,
         filterFurigana: Boolean = true,
-        filterSfx: Boolean = true
+        filterSfx: Boolean = true,
+        applyScreenMarginFilter: Boolean = true
     ): List<MergedBubble> {
         var cleaned = rawElements
             .map { it.copy(text = it.text.trim()) }
-            .filter { el -> isValidTextElement(el, imageHeight) }
+            .filter { el -> isValidTextElement(el, imageHeight, applyScreenMarginFilter) }
 
         if (cleaned.isEmpty()) return emptyList()
 
@@ -106,7 +107,7 @@ object MangaBubbleMerger {
         val joinWithSpace = sourceLanguage == SourceLanguage.KOREAN || sourceLanguage == SourceLanguage.LATIN
 
         val merged = groups.values
-            .mapNotNull { group -> buildMergedBubble(group, preset, joinWithSpace) }
+            .mapNotNull { group -> buildMergedBubble(group, preset, joinWithSpace, sourceLanguage) }
             .filter { bubble -> !filterSfx || !isLikelySfx(bubble, sourceLanguage) }
 
         return merged.sortedWith(
@@ -167,13 +168,19 @@ object MangaBubbleMerger {
         return false
     }
 
-    private fun isValidTextElement(el: OcrTextElement, imageHeight: Int): Boolean {
+    private fun isValidTextElement(
+        el: OcrTextElement,
+        imageHeight: Int,
+        applyScreenMarginFilter: Boolean
+    ): Boolean {
         if (el.text.isEmpty()) return false
         if (el.width < 5 || el.height < 5) return false
-        if (el.bottom <= imageHeight * 0.032f || el.top >= imageHeight * 0.968f) return false
+        if (applyScreenMarginFilter) {
+            if (el.bottom <= imageHeight * 0.032f || el.top >= imageHeight * 0.968f) return false
+            val inEdgeMargin = el.top < imageHeight * 0.05f || el.bottom > imageHeight * 0.95f
+            if (inEdgeMargin && PURE_NUMBER_REGEX.matches(el.text)) return false
+        }
         if (el.text.length <= 2 && NOISE_ONLY_REGEX.matches(el.text)) return false
-        val inEdgeMargin = el.top < imageHeight * 0.05f || el.bottom > imageHeight * 0.95f
-        if (inEdgeMargin && PURE_NUMBER_REGEX.matches(el.text)) return false
         return true
     }
 
@@ -232,7 +239,8 @@ object MangaBubbleMerger {
     private fun buildMergedBubble(
         group: List<OcrTextElement>,
         preset: ReadingPreset,
-        joinWithSpace: Boolean
+        joinWithSpace: Boolean,
+        sourceLanguage: SourceLanguage
     ): MergedBubble? {
         if (group.isEmpty()) return null
 
@@ -249,8 +257,6 @@ object MangaBubbleMerger {
         }
 
         val ordered = if (isVerticalBubble) {
-            // Greedy column clustering avoids bucket-boundary bugs:
-            // group elements into vertical columns, sort columns right-to-left, and top-to-bottom inside each column.
             val avgColWidth = group.map { it.width }.average().toFloat().coerceAtLeast(10f)
             val colTolerance = max(avgColWidth * 0.58f, 12f)
             val byRight = group.sortedByDescending { it.centerX }
@@ -295,10 +301,8 @@ object MangaBubbleMerger {
         }
 
         val separator = if (joinWithSpace) " " else ""
-        val mergedText = ordered.joinToString(separator) { it.text }
-            .replace('　', ' ')
-            .replace(Regex("\\s+"), if (joinWithSpace) " " else "")
-            .trim()
+        val joined = ordered.joinToString(separator) { it.text }
+        val mergedText = MangaTextCleaner.cleanForTranslation(joined, sourceLanguage)
 
         if (mergedText.isEmpty()) return null
 

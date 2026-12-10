@@ -76,6 +76,20 @@
             android:src="@drawable/ic_eye" />
 
         <TextView
+            android:id="@+id/btnRegionSnip"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="2dp"
+            android:background="@drawable/bg_pill_chip"
+            android:gravity="center"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:text="BOX"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
             android:id="@+id/btnInspectMode"
             android:layout_width="wrap_content"
             android:layout_height="30dp"

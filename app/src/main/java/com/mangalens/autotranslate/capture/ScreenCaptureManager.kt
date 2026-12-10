@@ -147,7 +147,7 @@ class ScreenCaptureManager(
                 val padded = ensureReusablePaddedBitmap(paddedWidth, captureHeight)
                 padded.copyPixelsFromBuffer(buffer)
 
-                val out = ensureRetainedBitmap(captureWidth, captureHeight)
+                ensureRetainedBitmap(captureWidth, captureHeight)
                 if (paddedWidth != captureWidth) {
                     retainedCanvas!!.drawBitmap(
                         padded,

@@ -21,6 +21,7 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.mangalens.autotranslate.R
 import com.mangalens.autotranslate.databinding.ActivityMainBinding
+import com.mangalens.autotranslate.model.MangaFontStyle
 import com.mangalens.autotranslate.model.ReadingPreset
 import com.mangalens.autotranslate.model.SourceLanguage
 import com.mangalens.autotranslate.model.TargetLanguage
@@ -149,6 +150,18 @@ class MainActivity : AppCompatActivity() {
             updateEngineFieldsVisibility(engine)
         }
         updateEngineFieldsVisibility(current.engineType)
+
+        // Comic Font Style
+        val fontEntries = MangaFontStyle.entries
+        binding.spinnerFontStyle.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            fontEntries.map { it.displayName }
+        )
+        binding.spinnerFontStyle.setSelection(fontEntries.indexOf(current.mangaFontStyle))
+        binding.spinnerFontStyle.onItemSelectedListener = simpleSelectionListener { pos ->
+            settingsRepo.update { it.copy(mangaFontStyle = fontEntries[pos]) }
+        }
     }
 
     private fun setupControls() {
@@ -160,6 +173,10 @@ class MainActivity : AppCompatActivity() {
             } else {
                 requestPermissionsAndStart()
             }
+        }
+
+        binding.btnOpenRawStudio.setOnClickListener {
+            startActivity(Intent(this, RawStudioActivity::class.java))
         }
 
         binding.btnGrantOverlay.setOnClickListener {
@@ -192,6 +209,16 @@ class MainActivity : AppCompatActivity() {
         binding.switchFilterSfx.isChecked = current.filterSfx
         binding.switchFilterSfx.setOnCheckedChangeListener { _, checked ->
             settingsRepo.update { it.copy(filterSfx = checked) }
+        }
+
+        binding.switchSmallTextBoost.isChecked = current.smallTextBoost
+        binding.switchSmallTextBoost.setOnCheckedChangeListener { _, checked ->
+            settingsRepo.update { it.copy(smallTextBoost = checked) }
+        }
+
+        binding.switchAllCaps.isChecked = current.allCapsMangaText
+        binding.switchAllCaps.setOnCheckedChangeListener { _, checked ->
+            settingsRepo.update { it.copy(allCapsMangaText = checked) }
         }
 
         binding.switchOutlinedMode.isChecked = current.outlinedTextMode

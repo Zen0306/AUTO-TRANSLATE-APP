@@ -1,8 +1,14 @@
-# MangaLens Auto-Translate (Android) — v1.3.0
+# MangaLens Auto-Translate (Android) — v1.4.0
 
-A lightweight, fast, and accurate **Android screen auto-translation app** purpose-built for reading **manga, manhwa, and manhua** on **phones and tablets**.
+A lightweight, fast, and accurate **Android screen auto-translation & raw manga redraw/typesetting app** purpose-built for reading **manga, manhwa, and manhua** on **phones and tablets**.
 
-## What's New in v1.3.0
+## What's New in v1.4.0
+- **Raw Manga Upload, Redraw & Embed Studio**: Upload single/batch raw images (`PNG`/`JPG`/`WebP`) or a full **`.cbz`/`.zip` chapter** -> full-resolution OCR -> automatic **speech-bubble flood-fill cleaning** (preserving crisp comic outlines & tails) + **edge-propagating artwork inpainting** for floating text -> permanent comic typesetting -> pinch-to-zoom preview with **Raw vs Redrawn** toggle & **tap-any-bubble editor** -> export to Gallery (`Pictures/MangaLens/`) or a ready-to-read translated **`.cbz`**!
+- **Real Speech-Bubble Contour Detection (`SpeechBubbleLocator`)**: Live overlays now locate the actual interior of white and dark speech bubbles so text sits dead-center inside bubbles without overflowing onto borders or artwork, plus **collision avoidance** so adjacent tiny bubbles never overlap.
+- **2× Small-Text Kanji Boost + 3-Tile Ultra-Tall Scanning + Region-Snip (`BOX`)**: Automatically re-scans tiny bubbles at 2× zoom with boosted ink contrast, splits ultra-tall phones/webtoons into 3 overlapping tiles, and adds a **`BOX`** drag-to-snip button on the floating pill for 2.4× zoomed translation of any tiny corner note.
+- **Manga Lettering Upgrades**: Multiple comic fonts (**Balsamiq Comic**, **Comic Neue Bold**, **Clean Rounded Sans**), optional **ALL-CAPS classic manga lettering**, balanced diamond line-wrapping (`BREAK_STRATEGY_BALANCED`), and **`MangaTextCleaner`** to fix vertical Japanese katakana vowel OCR quirks (`|`/`I`/`1` → `ー`) before translating.
+
+## Earlier in v1.3.0
 - **2× Sharper Small-Text Manga OCR**: Added 2-tile overlapping high-resolution scanning in `OcrEngine` so ML Kit's internal detector sees ~2× higher pixel density on small Japanese/Korean manga text and double-page tablet spreads.
 - **Pixel-Perfect Bubble Alignment**: Fixed status-bar / camera-cutout / OEM overlay drift using `getLocationOnScreen()` coordinate normalization, plus strict anti-drift cluster bounding & font-size compatibility checks so bubbles stay tightly anchored directly over the original speech bubble.
 - **Hand-Lettered Comic Font**: Replaced the corporate sans-serif with bundled **Balsamiq Sans Bold** (`res/font/manga_comic.ttf`, SIL OFL) for a natural manga-lettering look.

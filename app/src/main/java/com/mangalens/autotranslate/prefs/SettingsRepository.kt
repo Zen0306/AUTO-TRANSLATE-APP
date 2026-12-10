@@ -3,6 +3,7 @@ package com.mangalens.autotranslate.prefs
 import android.content.Context
 import android.content.SharedPreferences
 import com.mangalens.autotranslate.model.AppSettings
+import com.mangalens.autotranslate.model.MangaFontStyle
 import com.mangalens.autotranslate.model.ReadingPreset
 import com.mangalens.autotranslate.model.SourceLanguage
 import com.mangalens.autotranslate.model.TargetLanguage
@@ -40,12 +41,15 @@ class SettingsRepository(context: Context) {
         targetLanguage = TargetLanguage.fromCode(prefs.getString(KEY_TARGET_LANG, TargetLanguage.ENGLISH.code)),
         readingPreset = ReadingPreset.fromId(prefs.getString(KEY_PRESET, ReadingPreset.MANGA_CLASSIC.id)),
         engineType = TranslationEngineType.fromId(prefs.getString(KEY_ENGINE, TranslationEngineType.FREE_ONLINE_GOOGLE.id)),
+        mangaFontStyle = MangaFontStyle.fromId(prefs.getString(KEY_FONT_STYLE, MangaFontStyle.COMIC_BALSAMIQ.id)),
         autoTranslateEnabled = prefs.getBoolean(KEY_AUTO_ENABLED, true),
         scanIntervalMs = prefs.getLong(KEY_SCAN_INTERVAL, 350L),
         settleDelayMs = prefs.getLong(KEY_SETTLE_DELAY, 260L),
         adaptiveBubbleColors = prefs.getBoolean(KEY_ADAPTIVE_COLORS, true),
         filterFurigana = prefs.getBoolean(KEY_FILTER_FURIGANA, true),
         filterSfx = prefs.getBoolean(KEY_FILTER_SFX, true),
+        smallTextBoost = prefs.getBoolean(KEY_SMALL_TEXT_BOOST, true),
+        allCapsMangaText = prefs.getBoolean(KEY_ALL_CAPS, false),
         outlinedTextMode = prefs.getBoolean(KEY_OUTLINED_MODE, false),
         overlayOpacityPercent = prefs.getInt(KEY_OPACITY, 94),
         fontScalePercent = prefs.getInt(KEY_FONT_SCALE, 100),
@@ -61,12 +65,15 @@ class SettingsRepository(context: Context) {
             .putString(KEY_TARGET_LANG, s.targetLanguage.code)
             .putString(KEY_PRESET, s.readingPreset.id)
             .putString(KEY_ENGINE, s.engineType.id)
+            .putString(KEY_FONT_STYLE, s.mangaFontStyle.id)
             .putBoolean(KEY_AUTO_ENABLED, s.autoTranslateEnabled)
             .putLong(KEY_SCAN_INTERVAL, s.scanIntervalMs)
             .putLong(KEY_SETTLE_DELAY, s.settleDelayMs)
             .putBoolean(KEY_ADAPTIVE_COLORS, s.adaptiveBubbleColors)
             .putBoolean(KEY_FILTER_FURIGANA, s.filterFurigana)
             .putBoolean(KEY_FILTER_SFX, s.filterSfx)
+            .putBoolean(KEY_SMALL_TEXT_BOOST, s.smallTextBoost)
+            .putBoolean(KEY_ALL_CAPS, s.allCapsMangaText)
             .putBoolean(KEY_OUTLINED_MODE, s.outlinedTextMode)
             .putInt(KEY_OPACITY, s.overlayOpacityPercent)
             .putInt(KEY_FONT_SCALE, s.fontScalePercent)
@@ -83,12 +90,15 @@ class SettingsRepository(context: Context) {
         private const val KEY_TARGET_LANG = "target_lang"
         private const val KEY_PRESET = "reading_preset"
         private const val KEY_ENGINE = "translation_engine"
+        private const val KEY_FONT_STYLE = "manga_font_style"
         private const val KEY_AUTO_ENABLED = "auto_translate_enabled"
         private const val KEY_SCAN_INTERVAL = "scan_interval_ms"
         private const val KEY_SETTLE_DELAY = "settle_delay_ms"
         private const val KEY_ADAPTIVE_COLORS = "adaptive_bubble_colors"
         private const val KEY_FILTER_FURIGANA = "filter_furigana"
         private const val KEY_FILTER_SFX = "filter_sfx"
+        private const val KEY_SMALL_TEXT_BOOST = "small_text_boost"
+        private const val KEY_ALL_CAPS = "all_caps_manga"
         private const val KEY_OUTLINED_MODE = "outlined_text_mode"
         private const val KEY_OPACITY = "overlay_opacity"
         private const val KEY_FONT_SCALE = "font_scale"

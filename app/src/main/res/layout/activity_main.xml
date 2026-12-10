@@ -72,6 +72,16 @@
                     android:text="@string/btn_start_translate"
                     android:textSize="15sp"
                     app:cornerRadius="14dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnOpenRawStudio"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/btn_open_raw_studio"
+                    android:textSize="13sp"
+                    app:cornerRadius="14dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -358,11 +368,38 @@
                     android:text="@string/label_filter_sfx" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchSmallTextBoost"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/label_small_text_boost" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAllCaps"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/label_all_caps" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchOutlinedMode"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="@string/label_outlined_mode" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:alpha="0.7"
+                    android:text="@string/label_font_style"
+                    android:textSize="12sp" />
+
+                <Spinner
+                    android:id="@+id/spinnerFontStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"

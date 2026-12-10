@@ -113,17 +113,34 @@ enum class TranslationEngineType(
     }
 }
 
+enum class MangaFontStyle(
+    val id: String,
+    val displayName: String
+) {
+    COMIC_BALSAMIQ("balsamiq", "Balsamiq Comic (Manga Default)"),
+    COMIC_NEUE("comic_neue", "Comic Neue (Classic Hand-Lettered)"),
+    CLEAN_SANS("sans", "Clean Rounded Sans");
+
+    companion object {
+        fun fromId(id: String?): MangaFontStyle =
+            entries.firstOrNull { it.id == id } ?: COMIC_BALSAMIQ
+    }
+}
+
 data class AppSettings(
     val sourceLanguage: SourceLanguage = SourceLanguage.JAPANESE,
     val targetLanguage: TargetLanguage = TargetLanguage.ENGLISH,
     val readingPreset: ReadingPreset = ReadingPreset.MANGA_CLASSIC,
     val engineType: TranslationEngineType = TranslationEngineType.FREE_ONLINE_GOOGLE,
+    val mangaFontStyle: MangaFontStyle = MangaFontStyle.COMIC_BALSAMIQ,
     val autoTranslateEnabled: Boolean = true,
     val scanIntervalMs: Long = 350L,
     val settleDelayMs: Long = 260L,
     val adaptiveBubbleColors: Boolean = true,
     val filterFurigana: Boolean = true,
     val filterSfx: Boolean = true,
+    val smallTextBoost: Boolean = true,
+    val allCapsMangaText: Boolean = false,
     val outlinedTextMode: Boolean = false,
     val overlayOpacityPercent: Int = 94,
     val fontScalePercent: Int = 100,
@@ -167,7 +184,7 @@ data class MergedBubble(
 }
 
 /**
- * Final translated bubble item rendered by TranslationOverlayView in screen coordinates.
+ * Final translated bubble item rendered by TranslationOverlayView or embedded in raw redraws.
  */
 data class TranslatedOverlayItem(
     val id: String,
@@ -176,5 +193,6 @@ data class TranslatedOverlayItem(
     val translatedText: String,
     val backgroundColor: Int,
     val textColor: Int,
-    val isDarkBubble: Boolean
+    val isDarkBubble: Boolean,
+    val isEnclosedBubble: Boolean = true
 )

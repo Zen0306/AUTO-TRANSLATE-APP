@@ -38,9 +38,28 @@
     <string name="label_adaptive_colors">Adaptive bubble colors (white &amp; dark boxes)</string>
     <string name="label_filter_furigana">Strip Japanese furigana (cleaner manga OCR)</string>
     <string name="label_filter_sfx">Skip stylized SFX sound effects</string>
+    <string name="label_small_text_boost">2× small-text kanji boost (sharper tiny bubbles)</string>
+    <string name="label_all_caps">ALL-CAPS classic manga lettering</string>
     <string name="label_outlined_mode">Transparent outlined text (no bubble box)</string>
+    <string name="label_font_style">Comic Font Style</string>
     <string name="label_opacity">Bubble Opacity</string>
     <string name="label_font_scale">Text Size Scale</string>
+
+    <string name="btn_open_raw_studio">Translate &amp; Redraw Raws (Images / CBZ)</string>
+    <string name="raw_studio_title">Raw Redraw &amp; Embed Studio</string>
+    <string name="raw_studio_empty_hint">Upload raw pages or a .cbz chapter</string>
+    <string name="raw_studio_welcome_title">Upload Manga Raws to Clean, Redraw &amp; Embed</string>
+    <string name="raw_studio_welcome_desc">Pick raw PNG/JPG/WebP pages or a full .cbz chapter. MangaLens runs full-resolution OCR, cleans speech bubbles &amp; inpaints artwork text, embeds your comic font, and lets you tap any bubble to edit before exporting to Gallery or .cbz.</string>
+    <string name="btn_upload_images">Upload Images</string>
+    <string name="btn_upload_cbz">Upload .CBZ / .ZIP</string>
+    <string name="btn_show_raw">Raw</string>
+    <string name="btn_show_redrawn">Redrawn</string>
+    <string name="btn_prev">Prev</string>
+    <string name="btn_next">Next</string>
+    <string name="btn_save_page">Save Page</string>
+    <string name="btn_save_all">Save All</string>
+    <string name="btn_export_cbz">Export .CBZ</string>
+    <string name="cd_back">Back</string>
 
     <string name="toast_grant_overlay_first">Please grant "Display over other apps" permission first.</string>
     <string name="toast_capture_denied">Screen capture permission was not granted.</string>

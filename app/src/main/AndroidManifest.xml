@@ -40,6 +40,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Raw Manga Upload, Redraw/Inpaint, Typeset & CBZ Export Studio -->
+        <activity
+            android:name=".ui.RawStudioActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
+
         <!-- Transparent trampoline activity to request MediaProjection from Quick Settings Tile -->
         <activity
             android:name=".ui.ScreenCapturePermissionActivity"

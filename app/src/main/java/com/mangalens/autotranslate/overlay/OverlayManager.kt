@@ -4,12 +4,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
+import com.mangalens.autotranslate.model.MangaFontStyle
 import com.mangalens.autotranslate.model.SourceLanguage
 import com.mangalens.autotranslate.model.TranslatedOverlayItem
 
@@ -80,6 +82,7 @@ class OverlayManager(
             override fun onToggleAutoMode() = callbacks.onToggleAutoMode()
             override fun onToggleVisibility() = callbacks.onToggleVisibility()
             override fun onToggleInspectMode() = callbacks.onToggleInspectMode()
+            override fun onStartRegionSnip() = callbacks.onStartRegionSnip()
             override fun onCycleSourceLanguage() = callbacks.onCycleSourceLanguage()
             override fun onStopClicked() = callbacks.onStopClicked()
             override fun onDragMoved(deltaX: Int, deltaY: Int) = moveController(deltaX, deltaY)
@@ -113,9 +116,11 @@ class OverlayManager(
     fun updateTranslations(
         items: List<TranslatedOverlayItem>,
         fontScalePercent: Int,
-        outlinedTextMode: Boolean
+        outlinedTextMode: Boolean,
+        fontStyle: MangaFontStyle,
+        allCaps: Boolean
     ) {
-        overlayView?.updateTranslations(items, fontScalePercent, outlinedTextMode)
+        overlayView?.updateTranslations(items, fontScalePercent, outlinedTextMode, fontStyle, allCaps)
     }
 
     fun clearOverlays() {
@@ -135,20 +140,12 @@ class OverlayManager(
 
     fun isUserOverlayVisible(): Boolean = overlayView?.isBubblesVisible() ?: true
 
-    /**
-     * Toggles Inspect Mode: temporarily makes the overlay touchable so tapping any
-     * translated bubble copies its original Japanese/Korean text and shows a quick popup.
-     */
     fun toggleInspectMode(): Boolean {
         val view = overlayView ?: return false
         val params = overlayParams ?: return false
         val next = !view.isInspectMode()
 
-        if (next) {
-            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        } else {
-            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        }
+        setOverlayTouchable(view, params, next)
 
         view.setInspectMode(next) { item ->
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -160,11 +157,6 @@ class OverlayManager(
             ).show()
         }
 
-        try {
-            windowManager.updateViewLayout(view, params)
-        } catch (_: Exception) {
-        }
-
         if (next) {
             Toast.makeText(context, "Inspect ON: tap any bubble to view & copy original text", Toast.LENGTH_SHORT).show()
         }
@@ -172,6 +164,43 @@ class OverlayManager(
     }
 
     fun isInspectMode(): Boolean = overlayView?.isInspectMode() ?: false
+
+    fun isSnipMode(): Boolean = overlayView?.isSnipMode() ?: false
+
+    /**
+     * Activates one-shot Region-Snip mode: user drags a box around any tiny corner note or
+     * hard-to-read speech bubble, touch pass-through restores immediately, and onSnipped fires.
+     */
+    fun startRegionSnip(onSnipped: (Rect) -> Unit) {
+        val view = overlayView ?: return
+        val params = overlayParams ?: return
+
+        setOverlayTouchable(view, params, touchable = true)
+        Toast.makeText(context, "Drag a box over tiny text to zoom-translate", Toast.LENGTH_SHORT).show()
+
+        view.setSnipMode(true) { selectedRect ->
+            setOverlayTouchable(view, params, touchable = false)
+            if (!selectedRect.isEmpty) {
+                onSnipped(selectedRect)
+            }
+        }
+    }
+
+    private fun setOverlayTouchable(
+        view: TranslationOverlayView,
+        params: WindowManager.LayoutParams,
+        touchable: Boolean
+    ) {
+        if (touchable) {
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        try {
+            windowManager.updateViewLayout(view, params)
+        } catch (_: Exception) {
+        }
+    }
 
     fun getNormalizedOverlayRects(): List<RectF> = overlayView?.getNormalizedOverlayRects() ?: emptyList()
 
