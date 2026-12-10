@@ -1,6 +1,9 @@
 package com.mangalens.autotranslate.ui
 
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.EditText
@@ -29,8 +32,8 @@ import java.io.File
 
 /**
  * Raw Manga Translator, Redrawer & Typesetter Studio:
- * Upload raw PNG/JPG/WebP pages or a full .cbz/.zip chapter -> full-resolution OCR ->
- * clean/inpaint bubbles -> embed comic translations -> tap any bubble to fine-tune ->
+ * Upload raw PNG/JPG/WebP pages, share a page directly from Mihon, or pick a .cbz/.zip chapter ->
+ * full-resolution OCR -> clean/inpaint bubbles -> embed comic translations -> tap any bubble to fine-tune ->
  * export to Gallery or a ready-to-read translated .cbz chapter!
  */
 class RawStudioActivity : AppCompatActivity() {
@@ -108,6 +111,40 @@ class RawStudioActivity : AppCompatActivity() {
         )
 
         setupButtons()
+        handleIncomingShareIntent(intent)
+    }
+
+    private fun handleIncomingShareIntent(incoming: Intent?) {
+        val action = incoming?.action ?: return
+        val sharedUris: List<Uri> = when (action) {
+            Intent.ACTION_SEND -> {
+                val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    incoming.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    incoming.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                listOfNotNull(uri)
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    incoming.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    incoming.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                }
+                list ?: emptyList()
+            }
+            else -> emptyList()
+        }
+
+        if (sharedUris.isNotEmpty()) {
+            lifecycleScope.launch {
+                setBusyState(true, "Translating shared manga page(s)…")
+                val sources = RawChapterProcessor.importImageUris(this@RawStudioActivity, sharedUris)
+                processImportedSources(sources)
+            }
+        }
     }
 
     private fun setupButtons() {

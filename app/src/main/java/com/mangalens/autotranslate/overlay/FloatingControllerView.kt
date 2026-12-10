@@ -43,8 +43,8 @@ class FloatingControllerView(
     private val btnAuto: TextView
     private val btnScan: ImageButton
     private val btnToggleVisibility: ImageButton
-    private val btnSnip: TextView
-    private val btnInspect: TextView
+    private val btnSnip: ImageButton
+    private val btnInspect: ImageButton
     private val btnLang: TextView
     private val btnStop: ImageButton
     private val btnCollapse: ImageButton

@@ -1,8 +1,13 @@
-# MangaLens Auto-Translate (Android) — v1.4.0
+# MangaLens Auto-Translate (Android) — v1.5.0
 
-A lightweight, fast, and accurate **Android screen auto-translation & raw manga redraw/typesetting app** purpose-built for reading **manga, manhwa, and manhua** on **phones and tablets**.
+A lightweight, fast, and accurate **Android screen auto-translation, Mihon Companion Bridge, and raw manga redraw/typesetting app** purpose-built for reading **manga, manhwa, and manhua** on **phones and tablets**.
 
-## What's New in v1.4.0
+## What's New in v1.5.0
+- **Direct Mihon Chapters Bridge (`MihonBridgeActivity`)**: Link your Mihon storage folder once → browse all raw chapters downloaded inside Mihon → tap **To Mihon** to run full-resolution OCR, speech-bubble cleaning/inpainting, and comic typesetting, and drop the finished `.cbz` (with cover art!) straight into **`Mihon/local/<Manga Title>/`** for native Mihon Local Source reading!
+- **Mihon Share-to-Translate**: Tap **Share** on any page inside Mihon's reader → select **MangaLens: Redraw & Translate** for instant full-resolution cleaning, redrawing & translation.
+- **Reader-First UX Overhaul**: Replaced the cluttered settings wall with quick 1-tap language chips (`JP Manga` / `KR Manhwa` / `ZH Manhua`), a 1-tap **Start & Open Mihon** button, clear cards for **Mihon Chapters Bridge** and **Raw Redraw Studio**, collapsible **Customize & Advanced Settings**, and crisp vector icons on the floating pill.
+
+## Earlier in v1.4.0
 - **Raw Manga Upload, Redraw & Embed Studio**: Upload single/batch raw images (`PNG`/`JPG`/`WebP`) or a full **`.cbz`/`.zip` chapter** -> full-resolution OCR -> automatic **speech-bubble flood-fill cleaning** (preserving crisp comic outlines & tails) + **edge-propagating artwork inpainting** for floating text -> permanent comic typesetting -> pinch-to-zoom preview with **Raw vs Redrawn** toggle & **tap-any-bubble editor** -> export to Gallery (`Pictures/MangaLens/`) or a ready-to-read translated **`.cbz`**!
 - **Real Speech-Bubble Contour Detection (`SpeechBubbleLocator`)**: Live overlays now locate the actual interior of white and dark speech bubbles so text sits dead-center inside bubbles without overflowing onto borders or artwork, plus **collision avoidance** so adjacent tiny bubbles never overlap.
 - **2× Small-Text Kanji Boost + 3-Tile Ultra-Tall Scanning + Region-Snip (`BOX`)**: Automatically re-scans tiny bubbles at 2× zoom with boosted ink contrast, splits ultra-tall phones/webtoons into 3 overlapping tiles, and adds a **`BOX`** drag-to-snip button on the floating pill for 2.4× zoomed translation of any tiny corner note.

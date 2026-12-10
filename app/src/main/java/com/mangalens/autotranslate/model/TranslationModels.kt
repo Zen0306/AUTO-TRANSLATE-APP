@@ -145,6 +145,7 @@ data class AppSettings(
     val overlayOpacityPercent: Int = 94,
     val fontScalePercent: Int = 100,
     val glossaryText: String = "",
+    val mihonTreeUri: String = "",
     val apiKey: String = "",
     val apiBaseUrl: String = "",
     val apiModel: String = ""

@@ -21,6 +21,7 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.mangalens.autotranslate.R
 import com.mangalens.autotranslate.databinding.ActivityMainBinding
+import com.mangalens.autotranslate.mihon.MihonStorageBridge
 import com.mangalens.autotranslate.model.MangaFontStyle
 import com.mangalens.autotranslate.model.ReadingPreset
 import com.mangalens.autotranslate.model.SourceLanguage
@@ -37,6 +38,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var settingsRepo: SettingsRepository
     private val modelDownloader = MlKitOnDeviceTranslator()
+
+    private var launchMihonAfterStart = false
+    private var advancedExpanded = false
 
     private val overlayPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -55,9 +59,14 @@ class MainActivity : AppCompatActivity() {
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             AutoTranslateService.start(this, result.resultCode, result.data!!)
-            // Minimize MangaLens so the reader goes right back to their manga app
-            moveTaskToBack(true)
+            if (launchMihonAfterStart && MihonStorageBridge.launchMihonApp(this)) {
+                launchMihonAfterStart = false
+            } else {
+                launchMihonAfterStart = false
+                moveTaskToBack(true)
+            }
         } else {
+            launchMihonAfterStart = false
             Toast.makeText(this, R.string.toast_capture_denied, Toast.LENGTH_SHORT).show()
         }
     }
@@ -69,7 +78,7 @@ class MainActivity : AppCompatActivity() {
 
         settingsRepo = SettingsRepository(this)
 
-        setupSpinners()
+        setupLanguageChipsAndSpinners()
         setupControls()
         observeState()
         updatePermissionStatusUi()
@@ -78,6 +87,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updatePermissionStatusUi()
+        updateMihonQuickLaunchVisibility()
     }
 
     override fun onDestroy() {
@@ -85,19 +95,25 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun setupSpinners() {
+    private fun setupLanguageChipsAndSpinners() {
         val current = settingsRepo.current()
 
-        // Source Language
-        val sourceEntries = SourceLanguage.entries
-        binding.spinnerSourceLang.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            sourceEntries.map { it.displayName }
-        )
-        binding.spinnerSourceLang.setSelection(sourceEntries.indexOf(current.sourceLanguage))
-        binding.spinnerSourceLang.onItemSelectedListener = simpleSelectionListener { pos ->
-            val selected = sourceEntries[pos]
+        // Quick 1-tap source language chips
+        val initialChipId = when (current.sourceLanguage) {
+            SourceLanguage.JAPANESE -> R.id.chipLangJp
+            SourceLanguage.KOREAN -> R.id.chipLangKr
+            SourceLanguage.CHINESE -> R.id.chipLangZh
+            SourceLanguage.LATIN -> R.id.chipLangLatin
+        }
+        binding.chipGroupSourceLang.check(initialChipId)
+        binding.chipGroupSourceLang.setOnCheckedStateChangeListener { _, checkedIds ->
+            val id = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            val selected = when (id) {
+                R.id.chipLangJp -> SourceLanguage.JAPANESE
+                R.id.chipLangKr -> SourceLanguage.KOREAN
+                R.id.chipLangZh -> SourceLanguage.CHINESE
+                else -> SourceLanguage.LATIN
+            }
             settingsRepo.update { prev ->
                 val suggestedPreset = when (selected) {
                     SourceLanguage.JAPANESE, SourceLanguage.CHINESE -> ReadingPreset.MANGA_CLASSIC
@@ -171,12 +187,35 @@ class MainActivity : AppCompatActivity() {
             if (AutoTranslateService.isRunning.value) {
                 AutoTranslateService.stop(this)
             } else {
+                launchMihonAfterStart = false
                 requestPermissionsAndStart()
             }
         }
 
-        binding.btnOpenRawStudio.setOnClickListener {
+        binding.btnStartAndOpenMihon.setOnClickListener {
+            if (AutoTranslateService.isRunning.value) {
+                MihonStorageBridge.launchMihonApp(this)
+            } else {
+                launchMihonAfterStart = true
+                requestPermissionsAndStart()
+            }
+        }
+        updateMihonQuickLaunchVisibility()
+
+        binding.cardMihonBridge.setOnClickListener {
+            startActivity(Intent(this, MihonBridgeActivity::class.java))
+        }
+
+        binding.cardRawStudio.setOnClickListener {
             startActivity(Intent(this, RawStudioActivity::class.java))
+        }
+
+        binding.btnToggleAdvanced.setOnClickListener {
+            advancedExpanded = !advancedExpanded
+            binding.layoutAdvancedSettings.visibility = if (advancedExpanded) View.VISIBLE else View.GONE
+            binding.btnToggleAdvanced.text = getString(
+                if (advancedExpanded) R.string.section_advanced_expanded else R.string.section_advanced_collapsed
+            )
         }
 
         binding.btnGrantOverlay.setOnClickListener {
@@ -261,6 +300,11 @@ class MainActivity : AppCompatActivity() {
         binding.editGlossary.doAfterTextChanged { editable ->
             settingsRepo.update { it.copy(glossaryText = editable?.toString()?.trim().orEmpty()) }
         }
+    }
+
+    private fun updateMihonQuickLaunchVisibility() {
+        val hasMihon = MihonStorageBridge.findInstalledMihonPackage(this) != null
+        binding.btnStartAndOpenMihon.visibility = if (hasMihon) View.VISIBLE else View.GONE
     }
 
     private fun observeState() {

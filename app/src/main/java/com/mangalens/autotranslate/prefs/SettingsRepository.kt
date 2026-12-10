@@ -54,6 +54,7 @@ class SettingsRepository(context: Context) {
         overlayOpacityPercent = prefs.getInt(KEY_OPACITY, 94),
         fontScalePercent = prefs.getInt(KEY_FONT_SCALE, 100),
         glossaryText = prefs.getString(KEY_GLOSSARY, "") ?: "",
+        mihonTreeUri = prefs.getString(KEY_MIHON_TREE_URI, "") ?: "",
         apiKey = prefs.getString(KEY_API_KEY, "") ?: "",
         apiBaseUrl = prefs.getString(KEY_API_BASE_URL, "") ?: "",
         apiModel = prefs.getString(KEY_API_MODEL, "") ?: ""
@@ -78,6 +79,7 @@ class SettingsRepository(context: Context) {
             .putInt(KEY_OPACITY, s.overlayOpacityPercent)
             .putInt(KEY_FONT_SCALE, s.fontScalePercent)
             .putString(KEY_GLOSSARY, s.glossaryText)
+            .putString(KEY_MIHON_TREE_URI, s.mihonTreeUri)
             .putString(KEY_API_KEY, s.apiKey)
             .putString(KEY_API_BASE_URL, s.apiBaseUrl)
             .putString(KEY_API_MODEL, s.apiModel)
@@ -103,6 +105,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_OPACITY = "overlay_opacity"
         private const val KEY_FONT_SCALE = "font_scale"
         private const val KEY_GLOSSARY = "glossary_text"
+        private const val KEY_MIHON_TREE_URI = "mihon_tree_uri"
         private const val KEY_API_KEY = "api_key"
         private const val KEY_API_BASE_URL = "api_base_url"
         private const val KEY_API_MODEL = "api_model"

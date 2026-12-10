@@ -15,6 +15,16 @@
     <!-- Internet permission for downloading ML Kit offline language packs and optional high-accuracy API translation -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Package visibility for 1-tap Launch Mihon / Tachiyomi integration on Android 11+ -->
+    <queries>
+        <package android:name="app.mihon" />
+        <package android:name="app.mihon.debug" />
+        <package android:name="eu.kanade.tachiyomi" />
+        <package android:name="eu.kanade.tachiyomi.sy" />
+        <package android:name="eu.kanade.tachiyomi.j2k" />
+        <package android:name="eu.kanade.tachiyomi.az" />
+    </queries>
+
     <application
         android:name=".MangaLensApp"
         android:allowBackup="true"
@@ -40,11 +50,29 @@
             </intent-filter>
         </activity>
 
-        <!-- Raw Manga Upload, Redraw/Inpaint, Typeset & CBZ Export Studio -->
+        <!-- Direct Mihon Downloads -> Redraw -> Mihon Local Library Bridge -->
         <activity
-            android:name=".ui.RawStudioActivity"
+            android:name=".ui.MihonBridgeActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
+
+        <!-- Raw Manga Upload, Redraw/Inpaint, Typeset & CBZ Export Studio + Mihon Share Target -->
+        <activity
+            android:name=".ui.RawStudioActivity"
+            android:exported="true"
+            android:label="@string/share_translate_label"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
 
         <!-- Transparent trampoline activity to request MediaProjection from Quick Settings Tile -->
         <activity

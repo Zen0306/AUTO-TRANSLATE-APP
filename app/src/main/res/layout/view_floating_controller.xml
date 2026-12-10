@@ -75,33 +75,23 @@
             android:padding="6dp"
             android:src="@drawable/ic_eye" />
 
-        <TextView
+        <ImageButton
             android:id="@+id/btnRegionSnip"
-            android:layout_width="wrap_content"
-            android:layout_height="30dp"
-            android:layout_marginStart="2dp"
-            android:background="@drawable/bg_pill_chip"
-            android:gravity="center"
-            android:paddingStart="7dp"
-            android:paddingEnd="7dp"
-            android:text="BOX"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cd_region_snip"
+            android:padding="7dp"
+            android:src="@drawable/ic_crop_snip" />
 
-        <TextView
+        <ImageButton
             android:id="@+id/btnInspectMode"
-            android:layout_width="wrap_content"
-            android:layout_height="30dp"
-            android:layout_marginStart="2dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
             android:background="@drawable/bg_pill_chip"
-            android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:text="TXT"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:contentDescription="@string/cd_inspect_text"
+            android:padding="7dp"
+            android:src="@drawable/ic_inspect_text" />
 
         <TextView
             android:id="@+id/btnQuickLang"

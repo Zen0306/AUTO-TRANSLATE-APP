@@ -60,6 +60,28 @@
     <string name="btn_save_all">Save All</string>
     <string name="btn_export_cbz">Export .CBZ</string>
     <string name="cd_back">Back</string>
+    <string name="cd_region_snip">Drag box to zoom-translate tiny text</string>
+    <string name="cd_inspect_text">Inspect &amp; copy original text</string>
+
+    <string name="share_translate_label">MangaLens: Redraw &amp; Translate</string>
+    <string name="btn_start_in_mihon">Start &amp; Open Mihon</string>
+    <string name="card_mihon_title">Mihon Chapters Bridge</string>
+    <string name="card_mihon_desc">Translate &amp; redraw your downloaded Mihon chapters straight into Mihon Local Source</string>
+    <string name="card_raw_title">Raw Redraw Studio</string>
+    <string name="card_raw_desc">Upload raw images or .cbz files (or Share any page from Mihon) to clean, redraw &amp; export</string>
+    <string name="section_advanced_collapsed">Customize &amp; Advanced Settings  ▾</string>
+    <string name="section_advanced_expanded">Customize &amp; Advanced Settings  ▴</string>
+
+    <string name="mihon_bridge_title">Mihon Chapters Bridge</string>
+    <string name="mihon_bridge_subtitle">Auto-redraw downloaded chapters into Mihon Local</string>
+    <string name="btn_open_mihon">Open Mihon</string>
+    <string name="mihon_folder_not_linked">Mihon storage folder not linked yet</string>
+    <string name="mihon_folder_linked">Mihon storage folder linked ✓</string>
+    <string name="mihon_folder_help">Select your main Mihon folder (the one containing downloads &amp; local)</string>
+    <string name="btn_link_folder">Link Folder</string>
+    <string name="btn_change_folder">Change</string>
+    <string name="btn_translate_to_local">To Mihon</string>
+    <string name="mihon_no_chapters_hint">Link your Mihon storage folder above, then download raw chapters inside Mihon. They will appear here automatically ready for 1-tap redraw &amp; native Local Source reading.</string>
 
     <string name="toast_grant_overlay_first">Please grant "Display over other apps" permission first.</string>
     <string name="toast_capture_denied">Screen capture permission was not granted.</string>
