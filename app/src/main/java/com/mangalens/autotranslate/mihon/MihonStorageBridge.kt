@@ -40,6 +40,7 @@ object MihonStorageBridge {
     private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
 
     private val MIHON_PACKAGES = listOf(
+        "app.mihon.mangalens",
         "app.mihon",
         "app.mihon.debug",
         "eu.kanade.tachiyomi.sy",

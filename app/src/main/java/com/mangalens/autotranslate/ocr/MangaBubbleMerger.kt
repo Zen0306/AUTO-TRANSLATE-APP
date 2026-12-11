@@ -28,6 +28,7 @@ object MangaBubbleMerger {
     private val KATAKANA_SFX_REGEX = Regex("^[\\u30A0-\\u30FFーッっ!?！？・]{2,8}$")
     private val REPEATED_CHAR_SFX_REGEX = Regex("^(.)\\1{2,}[!?！？ー]*$")
     private val REPEATED_PAIR_SFX_REGEX = Regex("^(.{2})\\1+[!?！？ー]*$")
+    private val ARTWORK_HALLUCINATION_REGEX = Regex("^[Il1|0OoTtXxVv+\\-=_/\\\\一二三丨口十人]$")
 
     fun merge(
         rawElements: List<OcrTextElement>,
@@ -109,6 +110,7 @@ object MangaBubbleMerger {
         val merged = groups.values
             .mapNotNull { group -> buildMergedBubble(group, preset, joinWithSpace, sourceLanguage) }
             .filter { bubble -> !filterSfx || !isLikelySfx(bubble, sourceLanguage) }
+            .filter { bubble -> !(bubble.text.length == 1 && ARTWORK_HALLUCINATION_REGEX.matches(bubble.text)) }
 
         return merged.sortedWith(
             when {

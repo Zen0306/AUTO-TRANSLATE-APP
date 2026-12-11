@@ -8,6 +8,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -16,9 +17,10 @@ import java.net.URL
 import java.net.URLEncoder
 
 /**
- * Fast, free, zero-API-key online translator using the public Google Translate GTX endpoint.
- * Produces significantly more natural Japanese/Korean/Chinese manga translations than
- * tiny offline NMT models, while batching an entire page into ONE ~180ms HTTP request.
+ * Resilient 3-tier zero-API-key online translator:
+ * 1. translate.googleapis.com (GTX batch)
+ * 2. clients5.google.com (Chrome dictionary endpoint)
+ * 3. lingva.ml (public open-source mirror fallback)
  */
 class FreeOnlineTranslator {
 
@@ -33,15 +35,15 @@ class FreeOnlineTranslator {
         if (sl == tl) return@withContext texts
 
         if (texts.size == 1) {
-            return@withContext listOf(translateSingle(texts[0], sl, tl))
+            return@withContext listOf(translateSingleResilient(texts[0], sl, tl))
         }
 
         // Batch all bubbles into ONE request separated by a rare delimiter
         val joined = texts.joinToString(BATCH_DELIMITER)
-        val rawTranslated = translateSingle(joined, sl, tl)
-        val parts = rawTranslated.split(SPLIT_REGEX).map { it.trim() }
+        val rawTranslated = runCatching { translateSingleResilient(joined, sl, tl) }.getOrNull()
+        val parts = rawTranslated?.split(SPLIT_REGEX)?.map { it.trim() }
 
-        if (parts.size == texts.size && parts.none { it.isEmpty() }) {
+        if (parts != null && parts.size == texts.size && parts.none { it.isEmpty() }) {
             return@withContext parts
         }
 
@@ -49,13 +51,19 @@ class FreeOnlineTranslator {
         coroutineScope {
             texts.map { item ->
                 async(Dispatchers.IO) {
-                    translateSingle(item, sl, tl)
+                    translateSingleResilient(item, sl, tl)
                 }
             }.awaitAll()
         }
     }
 
-    private fun translateSingle(text: String, sl: String, tl: String): String {
+    private fun translateSingleResilient(text: String, sl: String, tl: String): String {
+        runCatching { return translateGoogleGtx(text, sl, tl) }
+        runCatching { return translateGoogleClients5(text, sl, tl) }
+        return translateLingva(text, sl, tl)
+    }
+
+    private fun translateGoogleGtx(text: String, sl: String, tl: String): String {
         val url = URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=$sl&tl=$tl&dt=t")
         val body = "q=" + URLEncoder.encode(text, "UTF-8")
 
@@ -91,6 +99,50 @@ class FreeOnlineTranslator {
             }
         }
         return sb.toString().trim().ifEmpty { text }
+    }
+
+    private fun translateGoogleClients5(text: String, sl: String, tl: String): String {
+        val encoded = URLEncoder.encode(text, "UTF-8")
+        val url = URL("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=$sl&tl=$tl&q=$encoded")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5000
+            readTimeout = 8000
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+        }
+        val response = try {
+            if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+        val root = JSONArray(response)
+        val first = root.opt(0)
+        val result = when (first) {
+            is JSONArray -> first.optString(0, "")
+            is String -> first
+            else -> ""
+        }
+        return result.trim().ifEmpty { throw IllegalStateException("Empty clients5 response") }
+    }
+
+    private fun translateLingva(text: String, sl: String, tl: String): String {
+        val encoded = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+        val url = URL("https://lingva.ml/api/v1/$sl/$tl/$encoded")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5000
+            readTimeout = 8000
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+        }
+        val response = try {
+            if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+        val translated = JSONObject(response).optString("translation", "").trim()
+        return translated.ifEmpty { throw IllegalStateException("Empty lingva response") }
     }
 
     companion object {

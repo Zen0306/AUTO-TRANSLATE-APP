@@ -21,7 +21,8 @@ object SpeechBubbleLocator {
         val safeTextRect: Rect,
         val fillColor: Int,
         val textColor: Int,
-        val isDarkBubble: Boolean
+        val isDarkBubble: Boolean,
+        val isOpenBubble: Boolean = false
     )
 
     fun locate(bitmap: Bitmap, ocrRect: Rect, highPrecision: Boolean = false): BubbleLocation {
@@ -54,7 +55,8 @@ object SpeechBubbleLocator {
                 safeTextRect = clampedOcr,
                 fillColor = if (bgSample.luma < 120) Color.rgb(22, 23, 28) else Color.rgb(252, 252, 250),
                 textColor = if (bgSample.luma < 120) Color.rgb(245, 246, 250) else Color.rgb(18, 18, 22),
-                isDarkBubble = bgSample.luma < 120
+                isDarkBubble = bgSample.luma < 120,
+                isOpenBubble = false
             )
         }
 
@@ -89,14 +91,36 @@ object SpeechBubbleLocator {
         val bgB = Color.blue(bgSample.color)
         val colorTol = 44
 
-        fun matchesBg(gx: Int, gy: Int): Boolean {
-            val px = min(roiW - 1, gx * step)
+        // Precompute bg grid + 1-cell border closing to bridge tiny JPEG outline cracks without leaking
+        val isBgGrid = BooleanArray(totalCells)
+        for (gy in 0 until gh) {
             val py = min(roiH - 1, gy * step)
-            val c = roiPixels[py * roiW + px]
-            val dr = abs(Color.red(c) - bgR)
-            val dg = abs(Color.green(c) - bgG)
-            val db = abs(Color.blue(c) - bgB)
-            return dr <= colorTol && dg <= colorTol && db <= colorTol
+            val rowOff = py * roiW
+            val gOff = gy * gw
+            for (gx in 0 until gw) {
+                val px = min(roiW - 1, gx * step)
+                val c = roiPixels[rowOff + px]
+                isBgGrid[gOff + gx] = abs(Color.red(c) - bgR) <= colorTol &&
+                    abs(Color.green(c) - bgG) <= colorTol &&
+                    abs(Color.blue(c) - bgB) <= colorTol
+            }
+        }
+        val seedLeft = ((clampedOcr.left - roi.left) / step).coerceIn(0, gw - 1)
+        val seedTop = ((clampedOcr.top - roi.top) / step).coerceIn(0, gh - 1)
+        val seedRight = ((clampedOcr.right - roi.left) / step).coerceIn(seedLeft, gw - 1)
+        val seedBottom = ((clampedOcr.bottom - roi.top) / step).coerceIn(seedTop, gh - 1)
+
+        val traversable = isBgGrid.copyOf()
+        for (gy in 1 until gh - 1) {
+            val gOff = gy * gw
+            for (gx in 1 until gw - 1) {
+                val idx = gOff + gx
+                if (!isBgGrid[idx]) continue
+                if (gx in seedLeft..seedRight && gy in seedTop..seedBottom) continue
+                val horizWall = !isBgGrid[idx - 1] && !isBgGrid[idx + 1]
+                val vertWall = !isBgGrid[idx - gw] && !isBgGrid[idx + gw]
+                if (horizWall || vertWall) traversable[idx] = false
+            }
         }
 
         val visited = BooleanArray(totalCells)
@@ -104,15 +128,9 @@ object SpeechBubbleLocator {
         var head = 0
         var tail = 0
 
-        // Seed BFS from matching background pixels inside/bordering the OCR rect
-        val seedLeft = ((clampedOcr.left - roi.left) / step).coerceIn(0, gw - 1)
-        val seedTop = ((clampedOcr.top - roi.top) / step).coerceIn(0, gh - 1)
-        val seedRight = ((clampedOcr.right - roi.left) / step).coerceIn(seedLeft, gw - 1)
-        val seedBottom = ((clampedOcr.bottom - roi.top) / step).coerceIn(seedTop, gh - 1)
-
         fun tryEnqueue(gx: Int, gy: Int) {
             val idx = gy * gw + gx
-            if (!visited[idx] && matchesBg(gx, gy)) {
+            if (!visited[idx] && traversable[idx]) {
                 visited[idx] = true
                 queue[tail++] = idx
             }
@@ -171,16 +189,25 @@ object SpeechBubbleLocator {
 
         val fillRatio = tail.toFloat() / totalCells.coerceAtLeast(1)
 
-        // If flood-fill escaped onto an open page margin/background, treat as non-enclosed
+        // If flood-fill escaped onto a broken-outline bubble or open paper margin, flag as open bubble
         val escaped = touchedEdges >= 3 || fillRatio > 0.72f
         if (escaped || maxGx <= minGx || maxGy <= minGy) {
+            val padX = max(10, (clampedOcr.width() * 0.14f).toInt())
+            val padY = max(8, (clampedOcr.height() * 0.10f).toInt())
+            val expanded = Rect(
+                (clampedOcr.left - padX).coerceAtLeast(0),
+                (clampedOcr.top - padY).coerceAtLeast(0),
+                (clampedOcr.right + padX).coerceAtMost(bw),
+                (clampedOcr.bottom + padY).coerceAtMost(bh)
+            )
             return BubbleLocation(
                 isEnclosedBubble = false,
-                bubbleBounds = clampedOcr,
-                safeTextRect = clampedOcr,
+                bubbleBounds = expanded,
+                safeTextRect = expanded,
                 fillColor = bgSample.color,
                 textColor = if (isDarkBg) Color.rgb(245, 246, 250) else Color.rgb(18, 18, 22),
-                isDarkBubble = isDarkBg
+                isDarkBubble = isDarkBg,
+                isOpenBubble = true
             )
         }
 
@@ -211,7 +238,8 @@ object SpeechBubbleLocator {
             safeTextRect = safeRect,
             fillColor = bgSample.color,
             textColor = if (isDarkBg) Color.rgb(245, 246, 250) else Color.rgb(18, 18, 22),
-            isDarkBubble = isDarkBg
+            isDarkBubble = isDarkBg,
+            isOpenBubble = false
         )
     }
 

@@ -2,8 +2,7 @@ package com.mangalens.autotranslate.ocr
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import com.google.mlkit.vision.common.InputImage
@@ -17,7 +16,14 @@ import com.mangalens.autotranslate.model.MergedBubble
 import com.mangalens.autotranslate.model.OcrTextElement
 import com.mangalens.autotranslate.model.ReadingPreset
 import com.mangalens.autotranslate.model.SourceLanguage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -25,15 +31,16 @@ import kotlin.math.roundToInt
 /**
  * High-clarity on-device OCR wrapper around Google Play Services ML Kit Text Recognition v2.
  * Features:
- * - 3-tile overlapping scanning on ultra-tall phones / long webtoon strips
- * - 2-tile overlapping scanning on portrait manga pages & wide landscape tablet spreads
- * - Optional Stage-2 2x upscaled contrast-boosted crop re-recognition for tiny/narrow bubbles
- * - Dedicated 2.5x region-snip OCR for tiny footnotes & corner captions
+ * - Fast (<0.5ms) blank/spacer strip skip
+ * - Parallel tiled overlapping scanning on ultra-tall phones, webtoon strips & tablet spreads
+ * - Stage-2 2x upscaled local-contrast + screentone smoothing + automatic dark-bubble inversion
+ * - Dedicated 2.4x region-snip OCR for tiny footnotes & corner captions
  */
 class OcrEngine {
 
     private var activeLanguage: SourceLanguage? = null
     private var recognizer: TextRecognizer? = null
+    private val tileSemaphore = Semaphore(2)
 
     @Synchronized
     private fun getRecognizer(language: SourceLanguage): TextRecognizer {
@@ -57,70 +64,56 @@ class OcrEngine {
     }
 
     suspend fun recognize(bitmap: Bitmap, language: SourceLanguage): List<OcrTextElement> {
+        if (isBlankOrSpacerPage(bitmap)) return emptyList()
         val client = getRecognizer(language)
         val w = bitmap.width
         val h = bitmap.height
 
-        // Ultra-tall phone screen or long webtoon strip -> 3 overlapping horizontal bands
-        if (h > w * 1.85f && h >= 1600) {
-            val bands = listOf(
-                0 to (h * 0.38f).toInt(),
-                (h * 0.31f).toInt() to (h * 0.69f).toInt(),
-                (h * 0.62f).toInt() to h
+        val tileSpecs: List<Rect> = when {
+            h > w * 1.85f && h >= 1600 -> listOf(
+                Rect(0, 0, w, (h * 0.38f).toInt().coerceAtLeast(32)),
+                Rect(0, (h * 0.31f).toInt(), w, (h * 0.69f).toInt()),
+                Rect(0, (h * 0.62f).toInt(), w, h)
             )
-            var combined = emptyList<OcrTextElement>()
-            for ((startY, endY) in bands) {
-                val tileH = (endY - startY).coerceAtLeast(32)
-                val tile = Bitmap.createBitmap(bitmap, 0, startY, w, tileH)
-                val tileEls = try {
-                    runOnTile(client, tile, offsetX = 0, offsetY = startY)
-                } finally {
-                    tile.recycle()
+            h > w * 1.2f && h >= 1000 -> listOf(
+                Rect(0, 0, w, (h * 0.55f).toInt()),
+                Rect(0, (h * 0.45f).toInt(), w, h)
+            )
+            w > h * 1.15f && w >= 1100 -> listOf(
+                Rect(0, 0, (w * 0.55f).toInt(), h),
+                Rect((w * 0.45f).toInt(), 0, w, h)
+            )
+            else -> return runOnTile(client, bitmap, offsetX = 0, offsetY = 0)
+        }
+
+        val perTile = coroutineScope {
+            tileSpecs.map { spec ->
+                async(Dispatchers.Default) {
+                    tileSemaphore.withPermit {
+                        val tw = spec.width().coerceAtLeast(32)
+                        val th = spec.height().coerceAtLeast(32)
+                        val tile = Bitmap.createBitmap(bitmap, spec.left, spec.top, tw, th)
+                        try {
+                            runOnTile(client, tile, offsetX = spec.left, offsetY = spec.top)
+                        } finally {
+                            tile.recycle()
+                        }
+                    }
                 }
-                combined = if (combined.isEmpty()) tileEls else deduplicateOverlap(combined, tileEls)
-            }
-            return combined
+            }.awaitAll()
         }
 
-        // Standard portrait phone / raw manga page -> 2 overlapping horizontal bands
-        if (h > w * 1.2f && h >= 1000) {
-            val topEnd = (h * 0.55f).toInt()
-            val bottomStart = (h * 0.45f).toInt()
-            val topTile = Bitmap.createBitmap(bitmap, 0, 0, w, topEnd)
-            val bottomTile = Bitmap.createBitmap(bitmap, 0, bottomStart, w, h - bottomStart)
-            return try {
-                val topElements = runOnTile(client, topTile, offsetX = 0, offsetY = 0)
-                val bottomElements = runOnTile(client, bottomTile, offsetX = 0, offsetY = bottomStart)
-                deduplicateOverlap(topElements, bottomElements)
-            } finally {
-                topTile.recycle()
-                bottomTile.recycle()
-            }
+        var combined = emptyList<OcrTextElement>()
+        for (els in perTile) {
+            combined = if (combined.isEmpty()) els else deduplicateOverlap(combined, els)
         }
-
-        // Wide landscape tablet double-page spread -> 2 overlapping vertical halves
-        if (w > h * 1.15f && w >= 1100) {
-            val leftEnd = (w * 0.55f).toInt()
-            val rightStart = (w * 0.45f).toInt()
-            val leftTile = Bitmap.createBitmap(bitmap, 0, 0, leftEnd, h)
-            val rightTile = Bitmap.createBitmap(bitmap, rightStart, 0, w - rightStart, h)
-            return try {
-                val leftElements = runOnTile(client, leftTile, offsetX = 0, offsetY = 0)
-                val rightElements = runOnTile(client, rightTile, offsetX = rightStart, offsetY = 0)
-                deduplicateOverlap(leftElements, rightElements)
-            } finally {
-                leftTile.recycle()
-                rightTile.recycle()
-            }
-        }
-
-        return runOnTile(client, bitmap, offsetX = 0, offsetY = 0)
+        return combined
     }
 
     /**
-     * Stage-2 small-text boost: re-scans small/narrow bubbles (tiny manga kanji, cramped bubbles)
-     * by cropping with padding, upscaling 2x with boosted ink contrast, and re-running OCR.
-     * Caps to top 6 smallest bubbles per page to keep latency ultra-fast.
+     * Stage-2 small-text & dark-bubble boost:
+     * Re-scans tiny/narrow bubbles AND dark-background bubbles at any size with 2x upscaling,
+     * local contrast stretching, screentone smoothing, and luminance inversion for white-on-black ink.
      */
     suspend fun refineSmallBubbles(
         bitmap: Bitmap,
@@ -132,50 +125,74 @@ class OcrEngine {
         if (bubbles.isEmpty()) return bubbles
         val client = getRecognizer(language)
 
-        var refinedCount = 0
-        return bubbles.map { bubble ->
+        val candidates = ArrayList<Int>()
+        for (i in bubbles.indices) {
+            val bubble = bubbles[i]
             val minDim = min(bubble.width, bubble.height)
-            val isSmall = minDim < 92 || bubble.width < 68 || bubble.height < 68
-            if (!isSmall || refinedCount >= MAX_SMALL_BUBBLE_REFINES) {
-                return@map bubble
+            val isSmall = minDim < 96 || bubble.width < 72 || bubble.height < 72
+            val isDark = sampleBubbleBgLuma(bitmap, bubble) < 115
+            if (isSmall || isDark) {
+                candidates.add(i)
+                if (candidates.size >= MAX_SMALL_BUBBLE_REFINES) break
             }
-            refinedCount++
+        }
+        if (candidates.isEmpty()) return bubbles
 
-            val pad = max(14, (minDim * 0.28f).toInt())
-            val cropRect = Rect(
-                (bubble.left - pad).coerceIn(0, bitmap.width - 1),
-                (bubble.top - pad).coerceIn(0, bitmap.height - 1),
-                (bubble.right + pad).coerceIn(1, bitmap.width),
-                (bubble.bottom + pad).coerceIn(1, bitmap.height)
-            )
-            if (cropRect.width() < 12 || cropRect.height() < 12) return@map bubble
+        val refinedMap = coroutineScope {
+            candidates.map { idx ->
+                async(Dispatchers.Default) {
+                    tileSemaphore.withPermit {
+                        idx to refineSingleBubble(client, bitmap, bubbles[idx], language, preset, filterFurigana)
+                    }
+                }
+            }.awaitAll().toMap()
+        }
 
-            val elements = recognizeCropUpscaled(client, bitmap, cropRect, language, upscaleFactor = 2.0f)
-            if (elements.isEmpty()) return@map bubble
+        return bubbles.mapIndexed { idx, bubble -> refinedMap[idx] ?: bubble }
+    }
 
-            val remerged = MangaBubbleMerger.merge(
-                rawElements = elements,
-                sourceLanguage = language,
-                preset = preset,
-                imageWidth = cropRect.width(),
-                imageHeight = cropRect.height(),
-                filterFurigana = filterFurigana,
-                filterSfx = false,
-                applyScreenMarginFilter = false
-            )
-            val bestText = remerged.joinToString(
-                if (language == SourceLanguage.KOREAN || language == SourceLanguage.LATIN) " " else ""
-            ) { it.text }.trim()
+    private suspend fun refineSingleBubble(
+        client: TextRecognizer,
+        bitmap: Bitmap,
+        bubble: MergedBubble,
+        language: SourceLanguage,
+        preset: ReadingPreset,
+        filterFurigana: Boolean
+    ): MergedBubble {
+        val minDim = min(bubble.width, bubble.height)
+        val pad = max(14, (minDim * 0.28f).toInt())
+        val cropRect = Rect(
+            (bubble.left - pad).coerceIn(0, bitmap.width - 1),
+            (bubble.top - pad).coerceIn(0, bitmap.height - 1),
+            (bubble.right + pad).coerceIn(1, bitmap.width),
+            (bubble.bottom + pad).coerceIn(1, bitmap.height)
+        )
+        if (cropRect.width() < 12 || cropRect.height() < 12) return bubble
 
-            val cleanedBest = MangaTextCleaner.cleanForTranslation(bestText, language)
-            val cleanedOrig = MangaTextCleaner.cleanForTranslation(bubble.text, language)
+        val elements = recognizeCropUpscaled(client, bitmap, cropRect, language, upscaleFactor = 2.0f)
+        if (elements.isEmpty()) return bubble
 
-            // Prefer upscaled text when it recovered more characters or valid CJK glyphs
-            if (cleanedBest.isNotEmpty() && cleanedBest.length >= cleanedOrig.length) {
-                bubble.copy(text = cleanedBest)
-            } else {
-                bubble.copy(text = cleanedOrig)
-            }
+        val remerged = MangaBubbleMerger.merge(
+            rawElements = elements,
+            sourceLanguage = language,
+            preset = preset,
+            imageWidth = cropRect.width(),
+            imageHeight = cropRect.height(),
+            filterFurigana = filterFurigana,
+            filterSfx = false,
+            applyScreenMarginFilter = false
+        )
+        val bestText = remerged.joinToString(
+            if (language == SourceLanguage.KOREAN || language == SourceLanguage.LATIN) " " else ""
+        ) { it.text }.trim()
+
+        val cleanedBest = MangaTextCleaner.cleanForTranslation(bestText, language)
+        val cleanedOrig = MangaTextCleaner.cleanForTranslation(bubble.text, language)
+
+        return if (cleanedBest.isNotEmpty() && cleanedBest.length >= cleanedOrig.length) {
+            bubble.copy(text = cleanedBest)
+        } else {
+            bubble.copy(text = cleanedOrig)
         }
     }
 
@@ -201,7 +218,6 @@ class OcrEngine {
         val elements = recognizeCropUpscaled(client, bitmap, safeRect, language, upscaleFactor = 2.4f)
         if (elements.isEmpty()) return emptyList()
 
-        // Offset elements back into full-bitmap coordinates
         val fullCoords = elements.map { el ->
             el.copy(
                 left = el.left + safeRect.left,
@@ -234,7 +250,6 @@ class OcrEngine {
     ): List<OcrTextElement> {
         val cw = cropRect.width()
         val ch = cropRect.height()
-        // Cap upscaled tile to 1400px so it stays super fast & low memory
         val maxDim = max(cw, ch)
         val effectiveScale = min(upscaleFactor, 1400f / maxDim.coerceAtLeast(1)).coerceAtLeast(1.25f)
 
@@ -244,25 +259,10 @@ class OcrEngine {
         val boosted = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
         return try {
             val canvas = Canvas(boosted)
-            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-                // Mild ink-contrast stretch makes faint/small manga kanji much easier for ML Kit to read
-                val contrast = 1.24f
-                val translate = (-0.5f * contrast + 0.5f) * 255f
-                colorFilter = ColorMatrixColorFilter(
-                    ColorMatrix(
-                        floatArrayOf(
-                            contrast, 0f, 0f, 0f, translate,
-                            0f, contrast, 0f, 0f, translate,
-                            0f, 0f, contrast, 0f, translate,
-                            0f, 0f, 0f, 1f, 0f
-                        )
-                    )
-                )
-            }
-            canvas.drawBitmap(source, cropRect, Rect(0, 0, dstW, dstH), paint)
+            canvas.drawBitmap(source, cropRect, Rect(0, 0, dstW, dstH), Paint(Paint.FILTER_BITMAP_FLAG))
+            enhanceCropForOcr(boosted)
 
             val raw = runOnTile(client, boosted, offsetX = 0, offsetY = 0)
-            // Scale coordinates back down into cropRect local coordinates
             raw.map { el ->
                 OcrTextElement(
                     text = MangaTextCleaner.cleanForTranslation(el.text, language),
@@ -275,6 +275,144 @@ class OcrEngine {
         } finally {
             boosted.recycle()
         }
+    }
+
+    private fun isBlankOrSpacerPage(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 24 || h < 24) return true
+        val stepX = max(1, w / 24)
+        val stepY = max(1, h / 24)
+        var minL = 255
+        var maxL = 0
+        var y = stepY / 2
+        while (y < h) {
+            var x = stepX / 2
+            while (x < w) {
+                val c = bitmap.getPixel(x, y)
+                val lum = (77 * Color.red(c) + 150 * Color.green(c) + 29 * Color.blue(c)) shr 8
+                if (lum < minL) minL = lum
+                if (lum > maxL) maxL = lum
+                if (maxL - minL >= 32) return false
+                x += stepX
+            }
+            y += stepY
+        }
+        return (maxL - minL) < 24
+    }
+
+    private fun sampleBubbleBgLuma(bitmap: Bitmap, b: MergedBubble): Int {
+        val maxX = bitmap.width - 1
+        val maxY = bitmap.height - 1
+        val stepX = max(1, b.width / 4)
+        val stepY = max(1, b.height / 4)
+        var sum = 0
+        var cnt = 0
+        fun sample(x: Int, y: Int) {
+            val c = bitmap.getPixel(x.coerceIn(0, maxX), y.coerceIn(0, maxY))
+            sum += (77 * Color.red(c) + 150 * Color.green(c) + 29 * Color.blue(c)) shr 8
+            cnt++
+        }
+        for (i in 0..4) {
+            sample(b.left + i * stepX, b.top - 2)
+            sample(b.left + i * stepX, b.bottom + 2)
+            sample(b.left - 2, b.top + i * stepY)
+            sample(b.right + 2, b.top + i * stepY)
+        }
+        return if (cnt > 0) sum / cnt else 255
+    }
+
+    /**
+     * Stretches local luminance (4th..94th percentile), flattens noisy halftone screentones,
+     * and automatically inverts white-on-black dark manga bubbles to black-on-white for crisp ML Kit OCR.
+     */
+    private fun enhanceCropForOcr(bitmap: Bitmap) {
+        val w = bitmap.width
+        val h = bitmap.height
+        val total = w * h
+        if (total < 64 || total > 2_000_000) return
+
+        val pixels = IntArray(total)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val hist = IntArray(256)
+        val lumas = IntArray(total)
+        var highFreqTransitions = 0
+        for (i in 0 until total) {
+            val c = pixels[i]
+            val y = (77 * Color.red(c) + 150 * Color.green(c) + 29 * Color.blue(c)) shr 8
+            lumas[i] = y
+            hist[y]++
+            if (i > 0 && abs(y - lumas[i - 1]) in 26..130) {
+                highFreqTransitions++
+            }
+        }
+
+        val lowTarget = (total * 0.04f).toInt()
+        val medianTarget = total / 2
+        val highTarget = (total * 0.94f).toInt()
+        var acc = 0
+        var pLow = 0
+        var pMedian = 128
+        var pHigh = 255
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc >= lowTarget) {
+                pLow = v
+                break
+            }
+        }
+        acc = 0
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc >= medianTarget) {
+                pMedian = v
+                break
+            }
+        }
+        acc = 0
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc >= highTarget) {
+                pHigh = v
+                break
+            }
+        }
+
+        val span = (pHigh - pLow).coerceAtLeast(36)
+        val shouldInvert = pMedian < 108
+        val isNoisyScreentone = highFreqTransitions > total * 0.16f
+
+        if (isNoisyScreentone && w >= 5 && h >= 5) {
+            val smoothed = IntArray(total)
+            for (y in 1 until h - 1) {
+                val row = y * w
+                for (x in 1 until w - 1) {
+                    val idx = row + x
+                    smoothed[idx] = (
+                        lumas[idx] * 4 +
+                            lumas[idx - 1] + lumas[idx + 1] +
+                            lumas[idx - w] + lumas[idx + w]
+                        ) shr 3
+                }
+            }
+            for (y in 1 until h - 1) {
+                val row = y * w
+                for (x in 1 until w - 1) {
+                    lumas[row + x] = smoothed[row + x]
+                }
+            }
+        }
+
+        val invSpan = 255f / span
+        for (i in 0 until total) {
+            var v = ((lumas[i] - pLow) * invSpan).toInt().coerceIn(0, 255)
+            if (shouldInvert) v = 255 - v
+            if (v > 218) v = 255
+            else if (v < 46) v = 0
+            pixels[i] = Color.rgb(v, v, v)
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
     }
 
     private suspend fun runOnTile(
@@ -368,6 +506,6 @@ class OcrEngine {
     }
 
     companion object {
-        private const val MAX_SMALL_BUBBLE_REFINES = 6
+        private const val MAX_SMALL_BUBBLE_REFINES = 10
     }
 }

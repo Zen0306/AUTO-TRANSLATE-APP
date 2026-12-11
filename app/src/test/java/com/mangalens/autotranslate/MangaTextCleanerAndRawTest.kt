@@ -1,6 +1,7 @@
 package com.mangalens.autotranslate
 
 import com.mangalens.autotranslate.model.SourceLanguage
+import com.mangalens.autotranslate.model.TargetLanguage
 import com.mangalens.autotranslate.ocr.MangaTextCleaner
 import com.mangalens.autotranslate.raw.RawChapterProcessor
 import org.junit.Assert.assertEquals
@@ -13,6 +14,20 @@ class MangaTextCleanerAndRawTest {
     fun fixesVerticalKatakanaElongatedVowelMisreads() {
         assertEquals("スーパーパワー", MangaTextCleaner.cleanForTranslation("ス|パ|パワ|", SourceLanguage.JAPANESE))
         assertEquals("オーバー！", MangaTextCleaner.cleanForTranslation("オIバ1！", SourceLanguage.JAPANESE))
+    }
+
+    @Test
+    fun stripsBubbleBorderBarsAndNormalizesVerticalEllipsis() {
+        assertEquals("えーっ…", MangaTextCleaner.cleanForTranslation("え|っ︙", SourceLanguage.JAPANESE))
+        assertEquals("お前は誰だ", MangaTextCleaner.cleanForTranslation("|お前 は 誰だ｜", SourceLanguage.JAPANESE))
+    }
+
+    @Test
+    fun polishesTranslatedComicDialogue() {
+        assertEquals(
+            "Wait… what?!",
+            MangaTextCleaner.polishTranslatedDialogue("\"wait ... what ? !\"", TargetLanguage.ENGLISH)
+        )
     }
 
     @Test

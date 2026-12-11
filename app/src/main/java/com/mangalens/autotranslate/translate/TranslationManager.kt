@@ -105,7 +105,9 @@ class TranslationManager(
             var k = 0
             for (indices in uniqueMisses.values) {
                 val origSample = texts[indices.first()]
-                val translated = translatedMisses.getOrElse(k) { origSample }
+                val rawTranslated = translatedMisses.getOrElse(k) { origSample }
+                val translated = com.mangalens.autotranslate.ocr.MangaTextCleaner
+                    .polishTranslatedDialogue(rawTranslated, settings.targetLanguage)
                 for (idx in indices) {
                     results[idx] = translated
                 }

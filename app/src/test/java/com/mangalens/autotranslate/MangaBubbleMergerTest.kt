@@ -148,4 +148,22 @@ class MangaBubbleMergerTest {
         assertEquals("右ページ", bubbles[0].text)
         assertEquals("左ページ", bubbles[1].text)
     }
+
+    @Test
+    fun dropsIsolatedSingleCharArtworkHallucinations() {
+        val glitch1 = OcrTextElement("一", left = 120, top = 220, right = 148, bottom = 240)
+        val glitch2 = OcrTextElement("0", left = 250, top = 500, right = 272, bottom = 524)
+        val real = OcrTextElement("大丈夫か", left = 600, top = 300, right = 640, bottom = 460)
+
+        val bubbles = MangaBubbleMerger.merge(
+            rawElements = listOf(glitch1, glitch2, real),
+            sourceLanguage = SourceLanguage.JAPANESE,
+            preset = ReadingPreset.MANGA_CLASSIC,
+            imageWidth = 1080,
+            imageHeight = 1920
+        )
+
+        assertEquals(1, bubbles.size)
+        assertEquals("大丈夫か", bubbles[0].text)
+    }
 }

@@ -206,7 +206,8 @@ object RawChapterProcessor {
                     textColor = loc.textColor,
                     isDarkBubble = loc.isDarkBubble,
                     originalText = b.text,
-                    translatedText = translations.getOrElse(idx) { b.text }
+                    translatedText = translations.getOrElse(idx) { b.text },
+                    isOpenBubble = loc.isOpenBubble
                 )
             }.toMutableList()
 
