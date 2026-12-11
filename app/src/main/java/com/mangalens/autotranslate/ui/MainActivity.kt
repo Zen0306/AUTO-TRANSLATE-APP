@@ -22,13 +22,18 @@ import androidx.lifecycle.lifecycleScope
 import com.mangalens.autotranslate.R
 import com.mangalens.autotranslate.databinding.ActivityMainBinding
 import com.mangalens.autotranslate.mihon.MihonStorageBridge
+import com.mangalens.autotranslate.model.DialogueTonePreset
+import com.mangalens.autotranslate.model.HonorificMode
 import com.mangalens.autotranslate.model.MangaFontStyle
 import com.mangalens.autotranslate.model.ReadingPreset
+import com.mangalens.autotranslate.model.SfxMode
 import com.mangalens.autotranslate.model.SourceLanguage
 import com.mangalens.autotranslate.model.TargetLanguage
 import com.mangalens.autotranslate.model.TranslationEngineType
 import com.mangalens.autotranslate.prefs.SettingsRepository
+import com.mangalens.autotranslate.redraw.MangaFontProvider
 import com.mangalens.autotranslate.service.AutoTranslateService
+import com.mangalens.autotranslate.translate.GlossaryProcessor
 import com.mangalens.autotranslate.translate.MlKitOnDeviceTranslator
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -68,6 +73,56 @@ class MainActivity : AppCompatActivity() {
         } else {
             launchMihonAfterStart = false
             Toast.makeText(this, R.string.toast_capture_denied, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val importFontLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val ok = MangaFontProvider.importCustomFont(this, uri)
+        if (ok) {
+            settingsRepo.update { it.copy(mangaFontStyle = MangaFontStyle.CUSTOM) }
+            binding.spinnerFontStyle.setSelection(MangaFontStyle.entries.indexOf(MangaFontStyle.CUSTOM))
+            updateImportFontButtonText()
+            Toast.makeText(this, "Custom comic font imported & active!", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Invalid font file. Please pick a .ttf or .otf file.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val exportGlossaryLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            val payload = GlossaryProcessor.exportBackupJson(settingsRepo.current().glossaryText)
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(payload.toByteArray(Charsets.UTF_8))
+            }
+            Toast.makeText(this, "Glossary exported to JSON!", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not export glossary JSON.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val importGlossaryLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: return@registerForActivityResult
+            val imported = GlossaryProcessor.importBackupJson(raw)
+            if (imported != null) {
+                binding.editGlossary.setText(imported)
+                settingsRepo.update { it.copy(glossaryText = imported) }
+                Toast.makeText(this, "Glossary imported!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Unrecognized glossary JSON format.", Toast.LENGTH_LONG).show()
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not read glossary JSON.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -167,6 +222,43 @@ class MainActivity : AppCompatActivity() {
         }
         updateEngineFieldsVisibility(current.engineType)
 
+        // SFX Mode
+        val sfxEntries = SfxMode.entries
+        binding.spinnerSfxMode.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            sfxEntries.map { it.displayName }
+        )
+        binding.spinnerSfxMode.setSelection(sfxEntries.indexOf(current.sfxMode))
+        binding.spinnerSfxMode.onItemSelectedListener = simpleSelectionListener { pos ->
+            val mode = sfxEntries[pos]
+            settingsRepo.update { it.copy(sfxMode = mode, filterSfx = mode == SfxMode.SKIP) }
+        }
+
+        // Dialogue Tone Preset
+        val toneEntries = DialogueTonePreset.entries
+        binding.spinnerTonePreset.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            toneEntries.map { it.displayName }
+        )
+        binding.spinnerTonePreset.setSelection(toneEntries.indexOf(current.tonePreset))
+        binding.spinnerTonePreset.onItemSelectedListener = simpleSelectionListener { pos ->
+            settingsRepo.update { it.copy(tonePreset = toneEntries[pos]) }
+        }
+
+        // Honorific Mode
+        val honorificEntries = HonorificMode.entries
+        binding.spinnerHonorificMode.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            honorificEntries.map { it.displayName }
+        )
+        binding.spinnerHonorificMode.setSelection(honorificEntries.indexOf(current.honorificMode))
+        binding.spinnerHonorificMode.onItemSelectedListener = simpleSelectionListener { pos ->
+            settingsRepo.update { it.copy(honorificMode = honorificEntries[pos]) }
+        }
+
         // Comic Font Style
         val fontEntries = MangaFontStyle.entries
         binding.spinnerFontStyle.adapter = ArrayAdapter(
@@ -230,6 +322,78 @@ class MainActivity : AppCompatActivity() {
             downloadCurrentOfflinePack()
         }
 
+        // 1-Tap Cloud & Local LAN Provider Presets
+        binding.chipPresetOpenRouter.setOnClickListener {
+            applyProviderPreset(
+                engine = TranslationEngineType.OPENAI_COMPATIBLE,
+                baseUrl = "https://openrouter.ai/api/v1",
+                model = "google/gemini-2.0-flash-001",
+                toast = "OpenRouter preset applied — paste your OpenRouter API key"
+            )
+        }
+        binding.chipPresetGroq.setOnClickListener {
+            applyProviderPreset(
+                engine = TranslationEngineType.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.groq.com/openai/v1",
+                model = "llama-3.3-70b-versatile",
+                toast = "Groq preset applied — paste your Groq API key"
+            )
+        }
+        binding.chipPresetDeepSeek.setOnClickListener {
+            applyProviderPreset(
+                engine = TranslationEngineType.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.deepseek.com/v1",
+                model = "deepseek-chat",
+                toast = "DeepSeek preset applied — paste your DeepSeek API key"
+            )
+        }
+        binding.chipPresetOllama.setOnClickListener {
+            applyProviderPreset(
+                engine = TranslationEngineType.LOCAL_OLLAMA,
+                baseUrl = "http://192.168.1.100:11434/v1",
+                model = "qwen2.5:7b-instruct",
+                toast = "Ollama LAN preset applied — edit PC IP if needed (no key needed)"
+            )
+        }
+        binding.chipPresetLmStudio.setOnClickListener {
+            applyProviderPreset(
+                engine = TranslationEngineType.LOCAL_OLLAMA,
+                baseUrl = "http://192.168.1.100:1234/v1",
+                model = "local-model",
+                toast = "LM Studio LAN preset applied — edit PC IP if needed (no key needed)"
+            )
+        }
+        binding.chipPresetSugoi.setOnClickListener {
+            applyProviderPreset(
+                engine = TranslationEngineType.LOCAL_OLLAMA,
+                baseUrl = "http://192.168.1.100:14366/v1",
+                model = "sugoi-v4",
+                toast = "Sugoi / Kotoba LAN preset applied (no key needed)"
+            )
+        }
+        binding.chipPresetDeepLx.setOnClickListener {
+            applyProviderPreset(
+                engine = TranslationEngineType.DEEPL_API,
+                baseUrl = "http://192.168.1.100:1188/translate",
+                model = "",
+                toast = "DeepLX LAN preset applied — leave API key blank for free local LAN"
+            )
+        }
+
+        // Glossary JSON Export / Import
+        binding.btnExportGlossary.setOnClickListener {
+            exportGlossaryLauncher.launch("mangalens_glossary.json")
+        }
+        binding.btnImportGlossary.setOnClickListener {
+            importGlossaryLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }
+
+        // Custom Font Picker
+        updateImportFontButtonText()
+        binding.btnImportFont.setOnClickListener {
+            importFontLauncher.launch(arrayOf("font/ttf", "font/otf", "application/octet-stream", "*/*"))
+        }
+
         binding.switchAutoTranslate.isChecked = current.autoTranslateEnabled
         binding.switchAutoTranslate.setOnCheckedChangeListener { _, checked ->
             settingsRepo.update { it.copy(autoTranslateEnabled = checked) }
@@ -263,6 +427,22 @@ class MainActivity : AppCompatActivity() {
         binding.switchOutlinedMode.isChecked = current.outlinedTextMode
         binding.switchOutlinedMode.setOnCheckedChangeListener { _, checked ->
             settingsRepo.update { it.copy(outlinedTextMode = checked) }
+        }
+
+        binding.switchVisionMode.isChecked = current.visionMode
+        binding.switchVisionMode.setOnCheckedChangeListener { _, checked ->
+            settingsRepo.update { it.copy(visionMode = checked) }
+            binding.switchHybridVision.visibility = if (checked) View.VISIBLE else View.GONE
+        }
+
+        binding.switchHybridVision.isChecked = current.hybridVision
+        binding.switchHybridVision.setOnCheckedChangeListener { _, checked ->
+            settingsRepo.update { it.copy(hybridVision = checked) }
+        }
+
+        binding.switchWebpExport.isChecked = current.webpExport
+        binding.switchWebpExport.setOnCheckedChangeListener { _, checked ->
+            settingsRepo.update { it.copy(webpExport = checked) }
         }
 
         binding.sliderOpacity.value = current.overlayOpacityPercent.coerceIn(50, 100).toFloat()
@@ -302,6 +482,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyProviderPreset(
+        engine: TranslationEngineType,
+        baseUrl: String,
+        model: String,
+        toast: String
+    ) {
+        binding.spinnerEngine.setSelection(TranslationEngineType.entries.indexOf(engine))
+        binding.editApiBaseUrl.setText(baseUrl)
+        binding.editApiModel.setText(model)
+        settingsRepo.update {
+            it.copy(
+                engineType = engine,
+                apiBaseUrl = baseUrl,
+                apiModel = model
+            )
+        }
+        updateEngineFieldsVisibility(engine)
+        Toast.makeText(this, toast, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateImportFontButtonText() {
+        binding.btnImportFont.text = if (MangaFontProvider.hasCustomFont(this)) {
+            "Replace Custom Font (.ttf / .otf ✓)"
+        } else {
+            getString(R.string.btn_import_font)
+        }
+    }
+
     private fun updateMihonQuickLaunchVisibility() {
         val hasMihon = MihonStorageBridge.findInstalledMihonPackage(this) != null
         binding.btnStartAndOpenMihon.visibility = if (hasMihon) View.VISIBLE else View.GONE
@@ -325,21 +533,36 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateEngineFieldsVisibility(engine: TranslationEngineType) {
         binding.textEngineSummary.text = engine.summary
-        val needsApi = engine != TranslationEngineType.ON_DEVICE_MLKIT &&
+        val showApiPanel = engine != TranslationEngineType.ON_DEVICE_MLKIT &&
             engine != TranslationEngineType.FREE_ONLINE_GOOGLE
-        binding.layoutApiSettings.visibility = if (needsApi) View.VISIBLE else View.GONE
+        binding.layoutApiSettings.visibility = if (showApiPanel) View.VISIBLE else View.GONE
+
+        binding.layoutApiKeyInput.visibility =
+            if (engine == TranslationEngineType.LOCAL_OLLAMA) View.GONE else View.VISIBLE
+
         binding.layoutBaseUrl.visibility =
-            if (engine == TranslationEngineType.OPENAI_COMPATIBLE || engine == TranslationEngineType.DEEPL_API) {
+            if (engine == TranslationEngineType.OPENAI_COMPATIBLE ||
+                engine == TranslationEngineType.LOCAL_OLLAMA ||
+                engine == TranslationEngineType.DEEPL_API
+            ) {
                 View.VISIBLE
             } else {
                 View.GONE
             }
+
         binding.layoutModelName.visibility =
-            if (engine == TranslationEngineType.GEMINI_API || engine == TranslationEngineType.OPENAI_COMPATIBLE) {
+            if (engine == TranslationEngineType.GEMINI_API ||
+                engine == TranslationEngineType.OPENAI_COMPATIBLE ||
+                engine == TranslationEngineType.LOCAL_OLLAMA
+            ) {
                 View.VISIBLE
             } else {
                 View.GONE
             }
+
+        binding.switchVisionMode.visibility = if (engine.supportsVision) View.VISIBLE else View.GONE
+        binding.switchHybridVision.visibility =
+            if (engine.supportsVision && settingsRepo.current().visionMode) View.VISIBLE else View.GONE
     }
 
     private fun updatePermissionStatusUi() {

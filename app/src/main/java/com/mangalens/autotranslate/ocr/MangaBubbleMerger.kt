@@ -6,6 +6,7 @@ import android.graphics.Rect
 import com.mangalens.autotranslate.model.MergedBubble
 import com.mangalens.autotranslate.model.OcrTextElement
 import com.mangalens.autotranslate.model.ReadingPreset
+import com.mangalens.autotranslate.model.SfxMode
 import com.mangalens.autotranslate.model.SourceLanguage
 import kotlin.math.abs
 import kotlin.math.max
@@ -16,7 +17,7 @@ import kotlin.math.min
  * Includes:
  * - Vertical Japanese/Chinese right-to-left column merging
  * - Furigana stripping (thin ruby columns adjacent to kanji columns)
- * - Stylized SFX (onomatopoeia) filtering
+ * - Stylized SFX (onomatopoeia) dictionary tagging or filtering
  * - Status/navigation bar safe-margin filtering
  * - Tablet landscape double-page spread spine awareness
  */
@@ -38,8 +39,11 @@ object MangaBubbleMerger {
         imageHeight: Int,
         filterFurigana: Boolean = true,
         filterSfx: Boolean = true,
-        applyScreenMarginFilter: Boolean = true
+        applyScreenMarginFilter: Boolean = true,
+        sfxMode: SfxMode? = null
     ): List<MergedBubble> {
+        val effectiveSfxMode = sfxMode ?: if (filterSfx) SfxMode.SKIP else SfxMode.TRANSLATE
+
         var cleaned = rawElements
             .map { it.copy(text = it.text.trim()) }
             .filter { el -> isValidTextElement(el, imageHeight, applyScreenMarginFilter) }
@@ -109,8 +113,20 @@ object MangaBubbleMerger {
 
         val merged = groups.values
             .mapNotNull { group -> buildMergedBubble(group, preset, joinWithSpace, sourceLanguage) }
-            .filter { bubble -> !filterSfx || !isLikelySfx(bubble, sourceLanguage) }
             .filter { bubble -> !(bubble.text.length == 1 && ARTWORK_HALLUCINATION_REGEX.matches(bubble.text)) }
+            .mapNotNull { bubble ->
+                val dictHit = SfxDictionary.isKnownSfx(bubble.text)
+                val looksLikeSfx = dictHit || isLikelySfx(bubble, sourceLanguage)
+                when (effectiveSfxMode) {
+                    SfxMode.SKIP -> if (looksLikeSfx) null else bubble
+                    SfxMode.DICTIONARY -> when {
+                        dictHit -> bubble.copy(isSfx = true)
+                        looksLikeSfx -> null
+                        else -> bubble
+                    }
+                    SfxMode.TRANSLATE -> if (looksLikeSfx) bubble.copy(isSfx = true) else bubble
+                }
+            }
 
         return merged.sortedWith(
             when {

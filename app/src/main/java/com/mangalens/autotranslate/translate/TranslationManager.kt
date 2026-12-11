@@ -1,17 +1,22 @@
 package com.mangalens.autotranslate.translate
 
+import android.graphics.Bitmap
 import com.mangalens.autotranslate.model.AppSettings
+import com.mangalens.autotranslate.model.HonorificMode
+import com.mangalens.autotranslate.model.SfxMode
 import com.mangalens.autotranslate.model.SourceLanguage
 import com.mangalens.autotranslate.model.TargetLanguage
 import com.mangalens.autotranslate.model.TranslationEngineType
+import com.mangalens.autotranslate.ocr.MangaTextCleaner
+import com.mangalens.autotranslate.ocr.SfxDictionary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.ArrayDeque
 
 /**
- * Coordinates disk-backed LRU caching, per-page deduplication, progressive partial rendering,
- * rolling chapter context for LLM accuracy, and automatic offline fallback.
+ * Coordinates disk-backed LRU caching, 0ms SFX Dictionary resolution, sentinel-locked Glossaries
+ * for Free Online & ML Kit, Selective Hybrid Vision AI, rolling chapter context, and offline fallback.
  */
 class TranslationManager(
     cacheFile: File? = null,
@@ -30,19 +35,21 @@ class TranslationManager(
 
     /**
      * Translates all bubbles on the current page.
-     * If some bubbles are already cached (e.g. while scrolling a webtoon), invokes [onCachedPartial]
-     * immediately so cached bubbles render in 0ms while cache misses translate.
+     * - Resolves known JP/KR SFX instantaneously via SfxDictionary when enabled
+     * - Locks glossary terms with sentinel tokens for Free Online & Offline ML Kit
+     * - Invokes [onCachedPartial] immediately on partial cache hits so scrolling stays crisp
      */
     suspend fun translateAll(
         texts: List<String>,
         settings: AppSettings,
-        onCachedPartial: (suspend (List<String?>) -> Unit)? = null
+        onCachedPartial: (suspend (List<String?>) -> Unit)? = null,
+        pageBitmap: Bitmap? = null
     ): List<String> {
         if (texts.isEmpty()) return emptyList()
 
         val src = settings.sourceLanguage.code
         val dst = settings.targetLanguage.code
-        val engineId = settings.engineType.id
+        val engineId = buildEngineCacheTag(settings)
 
         // Reset rolling chapter context if user switched language pair
         synchronized(chapterContext) {
@@ -53,24 +60,39 @@ class TranslationManager(
             }
         }
 
+        val glossaryEntries = GlossaryProcessor.parseEntries(
+            glossaryText = settings.glossaryText,
+            includeHonorificDefaults = settings.honorificMode == HonorificMode.KEEP &&
+                settings.sourceLanguage == SourceLanguage.JAPANESE
+        )
+
         val results = arrayOfNulls<String>(texts.size)
-        // Deduplicate identical cache-miss texts on the same page
         val uniqueMisses = LinkedHashMap<String, MutableList<Int>>()
-        var cacheHits = 0
+        var instantHits = 0
 
         for (i in texts.indices) {
+            // 0ms SFX dictionary resolution in DICTIONARY mode (for English target)
+            if (settings.sfxMode == SfxMode.DICTIONARY && settings.targetLanguage == TargetLanguage.ENGLISH) {
+                val sfxHit = SfxDictionary.lookup(texts[i])
+                if (sfxHit != null) {
+                    results[i] = sfxHit
+                    instantHits++
+                    continue
+                }
+            }
+
             val cached = cache.get(src, dst, engineId, texts[i])
             if (cached != null) {
                 results[i] = cached
-                cacheHits++
+                instantHits++
             } else {
                 val normalized = TranslationCache.normalize(texts[i])
                 uniqueMisses.getOrPut(normalized) { mutableListOf() }.add(i)
             }
         }
 
-        // Progressive render: show cached bubbles instantly while translating new ones
-        if (cacheHits > 0 && uniqueMisses.isNotEmpty() && onCachedPartial != null) {
+        // Progressive render: show cached/SFX bubbles instantly while translating misses
+        if (instantHits > 0 && uniqueMisses.isNotEmpty() && onCachedPartial != null) {
             onCachedPartial(results.toList())
         }
 
@@ -80,23 +102,34 @@ class TranslationManager(
 
             val translatedMisses = when (settings.engineType) {
                 TranslationEngineType.FREE_ONLINE_GOOGLE -> {
-                    try {
-                        freeOnlineTranslator.translateBatch(missTexts, settings.sourceLanguage, settings.targetLanguage)
-                    } catch (_: Exception) {
-                        mlKitTranslator.translateBatch(missTexts, settings.sourceLanguage, settings.targetLanguage)
+                    translateWithGlossaryLock(missTexts, glossaryEntries) { lockedTexts ->
+                        try {
+                            freeOnlineTranslator.translateBatch(lockedTexts, settings.sourceLanguage, settings.targetLanguage)
+                        } catch (_: Exception) {
+                            mlKitTranslator.translateBatch(lockedTexts, settings.sourceLanguage, settings.targetLanguage)
+                        }
                     }
                 }
                 TranslationEngineType.ON_DEVICE_MLKIT -> {
-                    mlKitTranslator.translateBatch(missTexts, settings.sourceLanguage, settings.targetLanguage)
+                    translateWithGlossaryLock(missTexts, glossaryEntries) { lockedTexts ->
+                        mlKitTranslator.translateBatch(lockedTexts, settings.sourceLanguage, settings.targetLanguage)
+                    }
                 }
                 else -> {
                     try {
-                        apiTranslator.translateBatch(missTexts, settings, recentContext)
+                        apiTranslator.translateBatch(
+                            texts = missTexts,
+                            settings = settings,
+                            recentContext = recentContext,
+                            pageBitmap = pageBitmap
+                        )
                     } catch (_: Exception) {
-                        try {
-                            freeOnlineTranslator.translateBatch(missTexts, settings.sourceLanguage, settings.targetLanguage)
-                        } catch (_: Exception) {
-                            mlKitTranslator.translateBatch(missTexts, settings.sourceLanguage, settings.targetLanguage)
+                        translateWithGlossaryLock(missTexts, glossaryEntries) { lockedTexts ->
+                            try {
+                                freeOnlineTranslator.translateBatch(lockedTexts, settings.sourceLanguage, settings.targetLanguage)
+                            } catch (_: Exception) {
+                                mlKitTranslator.translateBatch(lockedTexts, settings.sourceLanguage, settings.targetLanguage)
+                            }
                         }
                     }
                 }
@@ -106,8 +139,7 @@ class TranslationManager(
             for (indices in uniqueMisses.values) {
                 val origSample = texts[indices.first()]
                 val rawTranslated = translatedMisses.getOrElse(k) { origSample }
-                val translated = com.mangalens.autotranslate.ocr.MangaTextCleaner
-                    .polishTranslatedDialogue(rawTranslated, settings.targetLanguage)
+                val translated = MangaTextCleaner.polishTranslatedDialogue(rawTranslated, settings.targetLanguage)
                 for (idx in indices) {
                     results[idx] = translated
                 }
@@ -115,7 +147,6 @@ class TranslationManager(
                 k++
             }
 
-            // Persist newly learned translations to disk asynchronously
             withContext(Dispatchers.IO) {
                 cache.flushToDiskIfDirty()
             }
@@ -123,7 +154,6 @@ class TranslationManager(
 
         val finalResults = results.mapIndexed { idx, value -> value ?: texts[idx] }
 
-        // Update rolling chapter context with the latest page's dialogue
         synchronized(chapterContext) {
             for (line in finalResults) {
                 if (line.length >= 2) {
@@ -136,6 +166,23 @@ class TranslationManager(
         }
 
         return finalResults
+    }
+
+    private suspend fun translateWithGlossaryLock(
+        texts: List<String>,
+        entries: List<GlossaryProcessor.Entry>,
+        translator: suspend (List<String>) -> List<String>
+    ): List<String> {
+        if (entries.isEmpty()) return translator(texts)
+        val locked = GlossaryProcessor.lockTerms(texts, entries)
+        val raw = translator(locked.texts)
+        return GlossaryProcessor.restoreTerms(raw, locked, entries)
+    }
+
+    private fun buildEngineCacheTag(settings: AppSettings): String {
+        val gHash = settings.glossaryText.trim().hashCode()
+        val mHash = settings.apiModel.trim().hashCode()
+        return "${settings.engineType.id}_${settings.tonePreset.id}_${settings.honorificMode.id}_${gHash}_$mHash"
     }
 
     fun clearContext() {

@@ -182,6 +182,7 @@ object MihonStorageBridge {
         val outDoc = mangaLocalDir.createFile("application/x-cbz", outFileName) ?: return@withContext false
 
         translationManager.clearContext()
+        val useWebp = settings.webpExport && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
 
         return@withContext try {
             context.contentResolver.openOutputStream(outDoc.uri)?.use { outStream ->
@@ -198,33 +199,35 @@ object MihonStorageBridge {
                             ocrEngine = ocrEngine,
                             translationManager = translationManager
                         )
-                        val rawBmp = RawChapterProcessor.decodeSafeRawBitmap(rawSource.file)
+                        val rawBmp = RawChapterProcessor.decodeSafeRawBitmap(rawSource.file, mutable = true)
                             ?: return@forEachIndexed
 
-                        val finalBmp = try {
-                            if (processed != null && processed.bubbles.isNotEmpty()) {
-                                MangaPageRedrawer.renderRedrawnPage(
-                                    context = context,
-                                    rawBitmap = rawBmp,
-                                    bubbles = processed.bubbles,
-                                    fontStyle = settings.mangaFontStyle,
-                                    allCaps = settings.allCapsMangaText,
-                                    globalFontScalePercent = settings.fontScalePercent
-                                )
-                            } else {
-                                rawBmp.copy(Bitmap.Config.ARGB_8888, false)
-                            }
-                        } finally {
-                            rawBmp.recycle()
+                        val finalBmp = if (processed != null && processed.bubbles.isNotEmpty()) {
+                            MangaPageRedrawer.renderRedrawnPage(
+                                context = context,
+                                rawBitmap = rawBmp,
+                                bubbles = processed.bubbles,
+                                fontStyle = settings.mangaFontStyle,
+                                allCaps = settings.allCapsMangaText,
+                                globalFontScalePercent = settings.fontScalePercent,
+                                inPlace = true
+                            )
+                        } else {
+                            rawBmp
                         }
+                        if (finalBmp !== rawBmp && !rawBmp.isRecycled) rawBmp.recycle()
 
                         try {
-                            val pageEntry = String.format("%03d.jpg", idx + 1)
+                            val pageEntry = String.format("%03d.%s", idx + 1, if (useWebp) "webp" else "jpg")
                             zos.putNextEntry(ZipEntry(pageEntry))
-                            finalBmp.compress(Bitmap.CompressFormat.JPEG, 92, zos)
+                            if (useWebp && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                finalBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, zos)
+                            } else {
+                                finalBmp.compress(Bitmap.CompressFormat.JPEG, 92, zos)
+                            }
                             zos.closeEntry()
                         } finally {
-                            finalBmp.recycle()
+                            if (!finalBmp.isRecycled) finalBmp.recycle()
                         }
                     }
                 }

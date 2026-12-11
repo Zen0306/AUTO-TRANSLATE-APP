@@ -120,7 +120,7 @@ object RawChapterProcessor {
     /**
      * Safely decodes a raw manga page at high clarity (up to 2400px longest edge) without OOM.
      */
-    fun decodeSafeRawBitmap(file: File, maxDimension: Int = 2400): Bitmap? {
+    fun decodeSafeRawBitmap(file: File, maxDimension: Int = 2400, mutable: Boolean = false): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -134,6 +134,7 @@ object RawChapterProcessor {
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = mutable
         }
         return BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
     }
@@ -159,7 +160,8 @@ object RawChapterProcessor {
                 imageHeight = bitmap.height,
                 filterFurigana = settings.filterFurigana,
                 filterSfx = settings.filterSfx,
-                applyScreenMarginFilter = false
+                applyScreenMarginFilter = false,
+                sfxMode = settings.sfxMode
             )
 
             if (settings.smallTextBoost && bubbles.isNotEmpty()) {
@@ -191,7 +193,8 @@ object RawChapterProcessor {
 
             val translations = translationManager.translateAll(
                 texts = bubbles.map { it.text },
-                settings = settings
+                settings = settings,
+                pageBitmap = bitmap
             )
 
             val editable = bubbles.mapIndexed { idx, b ->
@@ -207,7 +210,8 @@ object RawChapterProcessor {
                     isDarkBubble = loc.isDarkBubble,
                     originalText = b.text,
                     translatedText = translations.getOrElse(idx) { b.text },
-                    isOpenBubble = loc.isOpenBubble
+                    isOpenBubble = loc.isOpenBubble,
+                    isSfx = b.isSfx
                 )
             }.toMutableList()
 
@@ -264,32 +268,36 @@ object RawChapterProcessor {
         settings: AppSettings,
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> }
     ): Boolean = withContext(Dispatchers.IO) {
+        val useWebp = settings.webpExport && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         return@withContext try {
             context.contentResolver.openOutputStream(destUri)?.use { out ->
                 ZipOutputStream(out).use { zos ->
                     pages.forEachIndexed { idx, page ->
                         onProgress(idx + 1, pages.size)
-                        val raw = decodeSafeRawBitmap(page.source.file) ?: return@forEachIndexed
-                        val rendered = try {
-                            MangaPageRedrawer.renderRedrawnPage(
-                                context = context,
-                                rawBitmap = raw,
-                                bubbles = page.bubbles,
-                                fontStyle = settings.mangaFontStyle,
-                                allCaps = settings.allCapsMangaText,
-                                globalFontScalePercent = settings.fontScalePercent
-                            )
-                        } finally {
-                            raw.recycle()
-                        }
+                        val raw = decodeSafeRawBitmap(page.source.file, mutable = true) ?: return@forEachIndexed
+                        val rendered = MangaPageRedrawer.renderRedrawnPage(
+                            context = context,
+                            rawBitmap = raw,
+                            bubbles = page.bubbles,
+                            fontStyle = settings.mangaFontStyle,
+                            allCaps = settings.allCapsMangaText,
+                            globalFontScalePercent = settings.fontScalePercent,
+                            inPlace = true
+                        )
+                        if (rendered !== raw && !raw.isRecycled) raw.recycle()
 
                         try {
-                            val entryName = String.format("%03d_%s.jpg", idx + 1, page.source.displayName.substringBeforeLast('.'))
+                            val ext = if (useWebp) "webp" else "jpg"
+                            val entryName = String.format("%03d_%s.%s", idx + 1, page.source.displayName.substringBeforeLast('.'), ext)
                             zos.putNextEntry(ZipEntry(sanitizeName(entryName)))
-                            rendered.compress(Bitmap.CompressFormat.JPEG, 93, zos)
+                            if (useWebp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                rendered.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, zos)
+                            } else {
+                                rendered.compress(Bitmap.CompressFormat.JPEG, 92, zos)
+                            }
                             zos.closeEntry()
                         } finally {
-                            rendered.recycle()
+                            if (!rendered.isRecycled) rendered.recycle()
                         }
                     }
                 }

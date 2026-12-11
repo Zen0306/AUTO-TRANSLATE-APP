@@ -416,7 +416,8 @@ class AutoTranslateService : Service() {
                     imageWidth = frame.bitmap.width,
                     imageHeight = frame.bitmap.height,
                     filterFurigana = settings.filterFurigana,
-                    filterSfx = settings.filterSfx
+                    filterSfx = settings.filterSfx,
+                    sfxMode = settings.sfxMode
                 )
                 if (bubbles.isEmpty()) {
                     lastTranslatedSignature = rawSignature
@@ -447,10 +448,11 @@ class AutoTranslateService : Service() {
                     }
                 }
 
-                // 5. Batch translate with progressive cache-first rendering
+                // 5. Batch translate with progressive cache-first rendering + Hybrid Vision AI
                 val translations = translationManager.translateAll(
                     texts = bubbles.map { it.text },
                     settings = settings,
+                    pageBitmap = frame.bitmap,
                     onCachedPartial = { partial ->
                         val locations = locationsDeferred.await()
                         val partialItems = buildOverlayItems(
@@ -555,7 +557,8 @@ class AutoTranslateService : Service() {
                     backgroundColor = bgColor,
                     textColor = txtColor,
                     isDarkBubble = adaptiveColors && loc.isDarkBubble,
-                    isEnclosedBubble = loc.isEnclosedBubble
+                    isEnclosedBubble = loc.isEnclosedBubble,
+                    isSfx = bubble.isSfx
                 )
             )
         }

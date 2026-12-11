@@ -79,7 +79,9 @@ enum class ReadingPreset(
 enum class TranslationEngineType(
     val id: String,
     val displayName: String,
-    val summary: String
+    val summary: String,
+    val requiresApiKey: Boolean = false,
+    val supportsVision: Boolean = false
 ) {
     FREE_ONLINE_GOOGLE(
         id = "google_free",
@@ -94,22 +96,81 @@ enum class TranslationEngineType(
     GEMINI_API(
         id = "gemini",
         displayName = "Gemini Flash (Context-Aware Manga)",
-        summary = "Best manga nuance, slang & tone using your Gemini API key (with offline fallback)"
+        summary = "Best manga nuance, slang & tone using your Gemini API key (with offline fallback)",
+        requiresApiKey = true,
+        supportsVision = true
     ),
     OPENAI_COMPATIBLE(
         id = "openai",
-        displayName = "OpenAI-Compatible API",
-        summary = "Works with OpenAI, OpenRouter, Groq, or local LLM servers (with offline fallback)"
+        displayName = "OpenAI-Compatible API (OpenRouter / Groq / DeepSeek)",
+        summary = "Works with OpenAI, OpenRouter, Groq, or DeepSeek using your API key",
+        requiresApiKey = true,
+        supportsVision = true
+    ),
+    LOCAL_OLLAMA(
+        id = "ollama_local",
+        displayName = "Local LLM LAN (Ollama / LM Studio / Sugoi)",
+        summary = "100% private & free on your PC/LAN server — no API key needed",
+        requiresApiKey = false,
+        supportsVision = true
     ),
     DEEPL_API(
         id = "deepl",
-        displayName = "DeepL API",
-        summary = "High-precision literary translation using your DeepL API key (with offline fallback)"
+        displayName = "DeepL / DeepLX LAN",
+        summary = "High-precision literary translation (DeepL key or free local DeepLX LAN server)",
+        requiresApiKey = true,
+        supportsVision = false
     );
 
     companion object {
         fun fromId(id: String?): TranslationEngineType =
             entries.firstOrNull { it.id == id } ?: FREE_ONLINE_GOOGLE
+    }
+}
+
+enum class SfxMode(
+    val id: String,
+    val displayName: String
+) {
+    DICTIONARY("dict", "SFX Dictionary (90+ JP/KR)"),
+    SKIP("skip", "Skip SFX"),
+    TRANSLATE("translate", "Translate All SFX");
+
+    companion object {
+        fun fromId(id: String?): SfxMode =
+            entries.firstOrNull { it.id == id } ?: DICTIONARY
+    }
+}
+
+enum class DialogueTonePreset(
+    val id: String,
+    val displayName: String,
+    val promptRule: String
+) {
+    NATURAL("natural", "Natural Comic", "Use crisp, natural comic-book speech matching each character's mood."),
+    SHONEN("shonen", "Shonen / Punchy", "Keep action dialogue energetic, punchy, and dramatic like battle shonen."),
+    SLICE_OF_LIFE("slice", "Slice-of-Life", "Keep dialogue warm, casual, and conversational."),
+    FORMAL("formal", "Historical / Formal", "Use elevated, period-appropriate formal phrasing when fitting."),
+    WUXIA("wuxia", "Wuxia / Fantasy", "Use martial-arts / cultivation terminology cleanly (sects, qi, seniors).");
+
+    companion object {
+        fun fromId(id: String?): DialogueTonePreset =
+            entries.firstOrNull { it.id == id } ?: NATURAL
+    }
+}
+
+enum class HonorificMode(
+    val id: String,
+    val displayName: String,
+    val promptRule: String
+) {
+    KEEP("keep", "Keep (-san / -kun)", "Preserve Japanese honorifics (-san, -kun, -chan, -sama, -sensei, senpai)."),
+    NATURALIZE("naturalize", "Drop / Natural", "Adapt or omit honorifics naturally for fluent target-language dialogue."),
+    LITERAL("literal", "Literal", "Stay close to the original wording and nuance with minimal localization.");
+
+    companion object {
+        fun fromId(id: String?): HonorificMode =
+            entries.firstOrNull { it.id == id } ?: KEEP
     }
 }
 
@@ -119,7 +180,8 @@ enum class MangaFontStyle(
 ) {
     COMIC_BALSAMIQ("balsamiq", "Balsamiq Comic (Manga Default)"),
     COMIC_NEUE("comic_neue", "Comic Neue (Classic Hand-Lettered)"),
-    CLEAN_SANS("sans", "Clean Rounded Sans");
+    CLEAN_SANS("sans", "Clean Rounded Sans"),
+    CUSTOM("custom", "Custom Imported Font (.ttf / .otf)");
 
     companion object {
         fun fromId(id: String?): MangaFontStyle =
@@ -133,6 +195,9 @@ data class AppSettings(
     val readingPreset: ReadingPreset = ReadingPreset.MANGA_CLASSIC,
     val engineType: TranslationEngineType = TranslationEngineType.FREE_ONLINE_GOOGLE,
     val mangaFontStyle: MangaFontStyle = MangaFontStyle.COMIC_BALSAMIQ,
+    val sfxMode: SfxMode = SfxMode.DICTIONARY,
+    val tonePreset: DialogueTonePreset = DialogueTonePreset.NATURAL,
+    val honorificMode: HonorificMode = HonorificMode.KEEP,
     val autoTranslateEnabled: Boolean = true,
     val scanIntervalMs: Long = 350L,
     val settleDelayMs: Long = 260L,
@@ -142,6 +207,9 @@ data class AppSettings(
     val smallTextBoost: Boolean = true,
     val allCapsMangaText: Boolean = false,
     val outlinedTextMode: Boolean = false,
+    val visionMode: Boolean = false,
+    val hybridVision: Boolean = true,
+    val webpExport: Boolean = true,
     val overlayOpacityPercent: Int = 94,
     val fontScalePercent: Int = 100,
     val glossaryText: String = "",
@@ -178,7 +246,8 @@ data class MergedBubble(
     val top: Int,
     val right: Int,
     val bottom: Int,
-    val isVerticalOrigin: Boolean
+    val isVerticalOrigin: Boolean,
+    val isSfx: Boolean = false
 ) {
     val width: Int get() = (right - left).coerceAtLeast(1)
     val height: Int get() = (bottom - top).coerceAtLeast(1)
@@ -195,5 +264,6 @@ data class TranslatedOverlayItem(
     val backgroundColor: Int,
     val textColor: Int,
     val isDarkBubble: Boolean,
-    val isEnclosedBubble: Boolean = true
+    val isEnclosedBubble: Boolean = true,
+    val isSfx: Boolean = false
 )

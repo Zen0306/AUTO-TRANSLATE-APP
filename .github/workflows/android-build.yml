@@ -47,6 +47,23 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
+          set -e
+          cat <<'EOF' > release-notes.md
+          MangaLens Auto-Translate (__TAG__) — Lightweight Android screen auto-translator, Raw Redraw Studio, and Mihon Local Bridge built for manga, manhwa, and webtoons on phones & tablets.
+
+          ### Which APK should I install?
+          - **app-arm64-v8a-debug.apk** — Recommended for virtually all modern Android phones & tablets
+          - **app-armeabi-v7a-debug.apk** — Older 32-bit ARM Android devices
+          - **app-universal-debug.apk** — Works on any device architecture
+
+          ### What's New in __TAG__ (Full Mihon Lens Parity)
+          - **90+ JP/KR SFX Dictionary & Modes**: Instant 0 ms lookup for iconic manga/manhwa sound effects (`SFX Dictionary`, `Skip SFX`, or `Translate All`), rendered with tilted comic SFX lettering
+          - **Glossary Power for EVERY Engine**: Pipe-separated aliases (`五条悟|五条先生|悟=Gojo`), automatic sentinel-token locking on **Free Online & Offline ML Kit**, honorific presets, and **JSON Backup / Restore** (cross-compatible with Mihon Lens backups!)
+          - **Local-First Free + Cloud Presets**: Added **Local LLM LAN** engine (`Ollama`, `LM Studio`, `Sugoi / Kotoba LAN` — zero API key), **DeepLX LAN** support, **OpenRouter / Groq / DeepSeek** 1-tap presets, 5 Dialogue Tone presets, and **Selective Hybrid Vision AI**
+          - **Custom Comic Fonts & Upgraded Redrawing**: Import your own `.ttf`/`.otf` comic font, **in-place mutable bitmap redraw** (halves peak RAM on tall webtoons), **5×5 screentone/texture exemplar patch-copy inpainting** on artwork, ink-only halo protection on spiky/open bubbles, **diamond anti-widow comic line wrapping**, and **WebP Lossy (Q88)** `.cbz` export (35–50% smaller files!)
+          EOF
+          sed -i "s/__TAG__/${TAG_NAME}/g" release-notes.md
+
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" \
               app/build/outputs/apk/debug/app-arm64-v8a-debug.apk \
@@ -59,5 +76,5 @@ jobs:
               app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk \
               app/build/outputs/apk/debug/app-universal-debug.apk \
               --title "MangaLens Auto-Translate $TAG_NAME" \
-              --generate-notes
+              --notes-file release-notes.md
           fi

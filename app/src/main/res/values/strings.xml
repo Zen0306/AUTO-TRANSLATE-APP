@@ -29,9 +29,19 @@
     <string name="section_engine">Translation Engine</string>
     <string name="label_engine">Engine</string>
     <string name="hint_api_key">API Key (stored only on this device)</string>
-    <string name="hint_api_model">Model (optional, e.g. gemini-2.5-flash or gpt-4o-mini)</string>
-    <string name="hint_api_base_url">Custom Base URL (optional)</string>
-    <string name="hint_glossary">Chapter Glossary (optional, e.g. ルフィ=Luffy, 先生=Sensei)</string>
+    <string name="hint_api_model">Model (optional, e.g. gemini-2.5-flash, gpt-4o-mini, qwen2.5:7b)</string>
+    <string name="hint_api_base_url">Custom / LAN Base URL (optional)</string>
+    <string name="hint_glossary">Glossary (aliases ok: 五条悟|五条先生=Gojo, 先輩=Senpai)</string>
+    <string name="label_provider_presets">1-Tap Cloud &amp; Local LAN Presets</string>
+    <string name="label_vision_mode">Vision AI page context (reads image directly)</string>
+    <string name="label_hybrid_vision">Selective Hybrid Vision (only on tricky/garbled pages)</string>
+    <string name="label_tone_preset">Dialogue Tone</string>
+    <string name="label_honorific_mode">Honorifics</string>
+    <string name="label_sfx_mode">Sound Effects (SFX) Mode</string>
+    <string name="btn_export_glossary">Export JSON</string>
+    <string name="btn_import_glossary">Import JSON</string>
+    <string name="btn_import_font">Import Custom Font (.ttf / .otf)</string>
+    <string name="label_webp_export">WebP Lossy (Q88) .CBZ export (35–50% smaller)</string>
 
     <string name="section_display">Reading &amp; Performance</string>
     <string name="label_auto_translate">Auto-translate on page turn / scroll</string>

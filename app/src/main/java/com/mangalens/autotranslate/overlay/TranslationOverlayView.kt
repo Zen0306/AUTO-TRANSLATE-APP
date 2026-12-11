@@ -116,7 +116,7 @@ class TranslationOverlayView(context: Context) : View(context) {
         outlinedMode = outlinedTextMode
         allCapsMode = allCaps
 
-        if (activeFontStyle != fontStyle) {
+        if (activeFontStyle != fontStyle || fontStyle == MangaFontStyle.CUSTOM) {
             activeFontStyle = fontStyle
             activeTypeface = MangaFontProvider.getTypeface(context, fontStyle)
             textPaint.typeface = activeTypeface
